@@ -183,7 +183,7 @@ python scripts/compose_fusion_report.py \
   --pdf-output output/report.pdf
 ```
 
-同时产出四个文件：
+同时产出以下文件：
 
 | 文件 | 说明 |
 | --- | --- |
@@ -191,6 +191,9 @@ python scripts/compose_fusion_report.py \
 | `output/report.md` | Markdown 格式，适合放入 Wiki / 文档系统 |
 | `output/report.json` | 结构化原始数据，含各维度评分与证据 |
 | `output/report.pdf` | 打印友好版，需安装 Playwright；含图表的生成另需 Node.js |
+| `output/尽调风险备忘录与红旗报告_<主体>.docx` | Word 尽调风险备忘录，汇总重点风险提示、工商股权、司法统计、合规线索与待核验清单 |
+| `output/尽调核查清单与DDRL台账_<主体>.xlsx` | 多工作表尽调核查台账，包含主体股权、司法分项统计、合规线索、待核验清单与关联排查 |
+| `output/尽调风险与证据核验档案_<主体>.html` | 离线交互尽调核验看板，支持司法分布查看、核验清单筛选与 CSV 导出，浏览器直接打开 |
 
 ### 聚合已有原子报告
 
@@ -204,21 +207,9 @@ python scripts/compose_fusion_report.py \
   --report-output output/report.html
 ```
 
+可选参数：支持 `--probe-top N`（默认 10）或 `--no-deep-probe` 调整关联排查范围；附加 `--no-deliverables` 时仅生成基础报告。
+
 HTML 打开时先显示生成期内嵌的静态 SVG 图表，无需 JavaScript；允许 JavaScript 时再以 ECharts 增强 tooltip、图例等交互，交互失败仍保留静态图表。静态优先渲染不保证会剥离 SVG / 图片或只展示 HTML 源码的平台能显示图表。
-
-<!-- DOMAIN_DELIVERABLES_README_DOC -->
-### 领域原生交付物（Multi-Format Deliverables）
-
-除标准 `report.html` / `report.md` / `report.json` 外，默认还在同一输出目录自动生成贴合本领域工作流的高价值交付件：
-
-| 文件 | 说明 |
-| --- | --- |
-| `尽调风险备忘录与红旗报告_<主体>.docx` | 6 章尽调红旗备忘录（红旗风险提示 / 工商与股权结构 / 七类司法独立统计 / 合规与抵质押线索 / DDRL 核验请求表 / 跨维矛盾核销与关联方穿透），通过 OOXML Schema 校验 |
-| `尽调核查清单与DDRL台账_<主体>.xlsx` | 6-Sheet 核查台账（尽调红旗与核验总览 / 主体身份与股权投资 / 7类司法诉讼独立统计 / 合规风险与资产抵质押 / DDRL核验请求清单 / 跨维矛盾核销与关联方穿透），含核验状态下拉框 |
-| `尽调风险与证据核验档案_<主体>.html` | 纯离线交互核验档案（7 类司法柱图 + 跨维矛盾/子公司传导/对手方关联穿透表 + DDRL 筛选 + CSV 导出 + 静态 `<svg>` 保底），零外部 CDN |
-
-- 依赖扩展：`openpyxl`、`python-docx`；支持 `--no-deliverables`、`--probe-top N`（默认 `10`）、`--no-deep-probe`。
-- **核验与边界**：7 类司法维度严格独立分列计数，不作总和合并；缺失字段与未查询维度保留“待核验”，绝不推断为无风险。
 
 ### 重渲染已有 JSON
 
