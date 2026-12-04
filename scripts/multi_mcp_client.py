@@ -34,6 +34,8 @@ SERVER_REGISTRY: Dict[str, str] = {
     "operation": "enterprise-operation-mcp-server",
     "patent": "patent-mcp-server",
     "recruitment": "recruitment-mcp-server",
+    "bidding": "bidding-mcp-server",
+    "channel": "factory-channel-mcp-server",
 }
 
 # Per-domain remote-URL env var (falls back to the shared HANDAAS_MCP_URL).
@@ -43,6 +45,8 @@ REMOTE_URL_ENV: Dict[str, str] = {
     "operation": "ENTERPRISE_OPERATION_MCP_URL",
     "patent": "PATENT_MCP_URL",
     "recruitment": "RECRUITMENT_MCP_URL",
+    "bidding": "BIDDING_MCP_URL",
+    "channel": "FACTORY_CHANNEL_MCP_URL",
 }
 
 

@@ -19,6 +19,9 @@ from typing import Any, Dict, List, Mapping, Optional
 
 import mcp_orchestration as orch
 import cross_analysis as xa
+from dd_memo_model import build_dd_dossier_model
+from dd_forensics import build_dd_forensics, probe_dd_deep
+from dd_conclusions import synthesize_dd_conclusions
 from cross_analysis import (
     _pick,
     _i,
@@ -575,6 +578,7 @@ def apply_content_review(
 def build_direct_payload(
     enterprise: str, keyword_type: str, *, dry_run: bool, skills_root: str,
     max_pages: Optional[int] = None, calls: Any = None,
+    deep_probe: bool = False, probe_top: int = 10,
 ) -> Dict[str, Any]:
     # 1. Collect multi-source data (live MCP or cached reports)
     data = orch.collect_direct(
@@ -875,6 +879,84 @@ def build_direct_payload(
         mortgage_rows,
     )
 
+    def _fmt_nested_val(val: Any) -> str:
+        if val in (None, "", [], {}):
+            return "-"
+        if isinstance(val, Mapping):
+            if "value" in val and any(k in val for k in ("coinType", "unit")):
+                raw_v = val.get("value")
+                unit = str(val.get("unit") or "").strip()
+                coin = str(val.get("coinType") or "").strip()
+                if raw_v in (None, ""):
+                    return "-"
+                try:
+                    num = float(raw_v)
+                    num_txt = f"{int(num):,}" if num.is_integer() else f"{num:,.2f}".rstrip("0").rstrip(".")
+                except (TypeError, ValueError):
+                    num_txt = str(raw_v).strip()
+                suffix = f" {unit}" if unit else ""
+                coin_txt = f"（{coin}）" if coin else ""
+                return f"{num_txt}{suffix}{coin_txt}".strip()
+            parts = [f"{k}: {_fmt_nested_val(v)}" for k, v in val.items() if v not in (None, "", [], {})]
+            return "；".join(parts) or "-"
+        if isinstance(val, (list, tuple)):
+            parts = [_fmt_nested_val(x) for x in val if x not in (None, "", [], {})]
+            return "、".join(p for p in parts if p != "-") or "-"
+        return " ".join(str(val).split()) or "-"
+
+    def _norm_ext_rows(field_key: str, raw_items: Any) -> List[Dict[str, str]]:
+        out_rows: List[Dict[str, str]] = []
+        for item in (raw_items or [])[:20]:
+            if not isinstance(item, Mapping):
+                continue
+            if field_key == "tax_arrears":
+                out_rows.append({
+                    "税种": _fmt_nested_val(_pick(item, "taxType", "taxCategory", "税种")),
+                    "欠税余额": _fmt_nested_val(_pick(item, "amount", "taxBalance", "欠税余额")),
+                    "当期新发生欠税": _fmt_nested_val(_pick(item, "newOwingTax", "当期新发生欠税")),
+                    "主管税务机关": _fmt_nested_val(_pick(item, "authority", "taxAuthority", "主管税务机关", "税务机关")),
+                    "发布日期": _fmt_nested_val(_pick(item, "publishDate", "pubDate", "发布日期")),
+                })
+            elif field_key == "bankruptcy":
+                out_rows.append({
+                    "案号": _fmt_nested_val(_pick(item, "caseNo", "caseNumber", "案号")),
+                    "法院": _fmt_nested_val(_pick(item, "court", "courtName", "法院")),
+                    "案件类型": _fmt_nested_val(_pick(item, "caseType", "案件类型")),
+                    "状态": _fmt_nested_val(_pick(item, "status", "状态")),
+                    "发布日期": _fmt_nested_val(_pick(item, "publishDate", "createTime", "发布日期")),
+                })
+            elif field_key == "serious_violations":
+                out_rows.append({
+                    "类别": _fmt_nested_val(_pick(item, "type", "category", "类别")),
+                    "列入原因": _fmt_nested_val(_pick(item, "putReason", "reason", "列入原因")),
+                    "决定机关": _fmt_nested_val(_pick(item, "putDepartment", "authority", "决定机关")),
+                    "列入日期": _fmt_nested_val(_pick(item, "putDate", "列入日期")),
+                    "移除日期": _fmt_nested_val(_pick(item, "removeDate", "移除日期")),
+                })
+            elif field_key == "ip_pledge":
+                out_rows.append({
+                    "知识产权名称": _fmt_nested_val(_pick(item, "iprName", "name", "知识产权名称")),
+                    "种类": _fmt_nested_val(_pick(item, "iprType", "type", "种类")),
+                    "质权人": _fmt_nested_val(_pick(item, "pledgee", "质权人")),
+                    "出质登记号": _fmt_nested_val(_pick(item, "regNo", "iprCertificateNum", "出质登记号", "登记编号")),
+                    "状态": _fmt_nested_val(_pick(item, "status", "状态")),
+                    "登记日期": _fmt_nested_val(_pick(item, "pubDate", "regDate", "登记日期", "公示日期")),
+                })
+            else:
+                out_rows.append({str(k): _fmt_nested_val(v) for k, v in item.items()})
+        return out_rows
+
+    risk_data = _risk(data)
+    for ext_key, field_key, ext_title, ext_note in (
+        ("dd_serious_violations", "serious_violations", "严重违法失信明细", "严重违法失信名录探测记录"),
+        ("dd_ip_pledge", "ip_pledge", "知识产权出质明细", "知识产权出质登记记录"),
+        ("dd_tax_arrears", "tax_arrears", "欠税公告明细", "税务主管部门欠税公告记录（须核验清缴证明）"),
+        ("dd_bankruptcy", "bankruptcy", "破产重整明细", "破产案件/重整清算公开线索"),
+    ):
+        ext_rows = _norm_ext_rows(field_key, risk_data.get(field_key))
+        if ext_rows:
+            _add({"key": ext_key, "title": ext_title, "kind": "table", "note": ext_note}, ext_rows)
+
     # operation
     op_kv = _operation_kv(data)
     _add(
@@ -1126,11 +1208,35 @@ def build_direct_payload(
                 "如需更多明细页，请先规划所需结论与数据维度，再用 --max-pages N 明确页数预算；"
                 "若预算不足以支撑关键结论，必须说明证据缺口与预计所需额外页数，不得悄悄降级结论或扩大计费范围。"
             )
-            report["abstract"] += budget_note
-            report["summary"] += budget_note
             report["caliber"]["limit"] += budget_note
         for note in (meta.get("schema_limited") or {}).values():
-            report["abstract"] += note
-            report["summary"] += note
             report["caliber"]["limit"] += note
-    return apply_content_review(report, evidence)
+    reviewed = apply_content_review(report, evidence)
+    dossier = build_dd_dossier_model(reviewed, dry_run=dry_run)
+    probe_res: Optional[Dict[str, Any]] = None
+    if (not dry_run) and deep_probe and probe_top > 0 and subject_confirmed:
+        probe_res = probe_dd_deep(canon, _investments(data), max_entities=probe_top)
+    reviewed.setdefault("core_analysis", {})["dd_dossier"] = dossier
+    dd_f = build_dd_forensics(
+        dossier, report=reviewed, probe_result=probe_res, dry_run=dry_run
+    )
+    dd_f["deep_probe_enabled"] = bool(deep_probe)
+    if not deep_probe:
+        dd_f["subsidiary_contagion"] = []
+        dd_f["related_counterparties"] = []
+        dd_f["channel_snapshot"] = {}
+        if isinstance(dd_f.get("summary_kpis"), dict):
+            dd_f["summary_kpis"]["probed_subsidiaries"] = 0
+            dd_f["summary_kpis"]["contagion_alerts"] = 0
+            dd_f["summary_kpis"]["related_counterparties"] = 0
+    reviewed["core_analysis"]["dd_forensics"] = dd_f
+    reviewed.setdefault("data_source", {})["enabled_modules"] = {"deep_probe_enabled": bool(deep_probe)}
+    raw_cnt = sum(
+        len(v) for k, v in core.items()
+        if k != "sections" and isinstance(v, list)
+    ) + int((probe_res or {}).get("probed_subsidiaries") or 0) + int(((probe_res or {}).get("channel_snapshot") or {}).get("bidding_count") or 0)
+    reviewed["data_source"]["data_hygiene"] = {
+        "raw_records": raw_cnt,
+        "summary_text": f"多域 MCP 回数已执行主体归一、列表去重及缺失值核查（核查明细记录 {raw_cnt} 条）。",
+    }
+    return synthesize_dd_conclusions(reviewed)

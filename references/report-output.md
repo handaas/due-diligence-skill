@@ -96,3 +96,16 @@ python scripts/review_report.py --input output/draft.json --review output/ai-rev
 正常生成 `compose_direct.build_direct_payload`（`compose_fusion_report.py` 默认直连模式）在返回前调用同一函数；`calls=None` 时自动读取 `data["calls"]` / `_meta["calls"]` 中已有的调用证据并传入，不发起二次查询。主体未确认（`subject.resolved=false`）时即使存在同案调用证据也不把记录归属该主体或写入阻断项。整理只重算章节填充数并保留构建时声明的章节总数，缺失维度不会被折叠成 100% 覆盖。诉讼分类汇总由 `cross_analysis._litigation_summary` 统一读取：实时英文字段与缓存中文字段（`法院公告数` / `立案公告数` / `开庭公告数` / `裁判文书数` / `被执行人记录数` / `失信被执行人数` / `限制高消费数`）同口径，分类不合并、样本不冒总量、`0` 不被丢弃。
 
 审校复核：完整保留有来源的摘要句子及采集层“数据缺口／主体解析受阻”提示；重审不得引用 `/core_analysis/ai_normalization` 等既有 AI 视图作为原始证据。HTML 与 Markdown 应使用一致的样本数量、趋势顺序及数据列，单元格中的竖线和换行不得破坏表格结构。
+
+<!-- DOMAIN_DELIVERABLES_REFOUT_DOC -->
+## 领域原生交付物契约
+
+除统一骨架报告外，`compose_*.py` 在 `prepare_draft()` 后与 `review_report.py` 在 `apply_review()` 后均会在同目录触发领域交付物渲染，并将元数据写入顶层 `deliverables` 列表（每项含 `kind` / `path` / `title`）：
+
+- **`尽调风险备忘录与红旗报告_<主体>.docx`**（`deliverables[].kind = "`docx`"`）：6 章尽调红旗备忘录（红旗风险提示 / 工商与股权结构 / 七类司法独立统计 / 合规与抵质押线索 / DDRL 核验请求表 / 跨维矛盾核销与关联方深度穿透），通过 OOXML Schema 校验。
+- **`尽调核查清单与DDRL台账_<主体>.xlsx`**（`deliverables[].kind = "`xlsx`"`）：6-Sheet 核查台账（尽调红旗与核验总览 / 主体身份与股权投资 / 7类司法诉讼独立统计 / 合规风险与资产抵质押 / DDRL核验请求清单 / 跨维矛盾核销与关联方穿透），含核验状态下拉框。
+- **`尽调风险与证据核验档案_<主体>.html`**（`deliverables[].kind = "`archive_html`"`）：纯离线交互核验档案（7 类司法柱图 + L3/L4 跨维矛盾与关联穿透表 + DDRL 筛选 + CSV 导出 + 静态 `<svg>` 保底），零外部 CDN。
+
+- **开关与依赖**：需安装 `openpyxl`、`python-docx`（及本机 Node.js 用于静态 SVG 预渲染）；支持 `--no-deliverables` 抑制交付件写入；`--probe-top 10` / `--no-deep-probe` 控制 L4 子公司传导与标讯/渠道对手方穿透。
+- **离线与空值保底**：所有 Office 产物需通过 OOXML Schema 校验；所有 HTML 交付物零外部 CDN，稀疏/空数据回退渲染真实证据覆盖率仪表盘 `<svg>`，不编造业务数值。
+- **领域防幻觉底线**：7 类司法维度严格独立分列计数，不作总和合并；缺失字段与未查询维度保留“待核验”，绝不推断为无风险。
