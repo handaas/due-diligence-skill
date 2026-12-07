@@ -1163,7 +1163,7 @@ def build_direct_payload(
         "metrics": metrics,
         "caliber": {
             "match_target": canon,
-            "match_type": "企业尽调评估（直接聚合 5 个 MCP：工商/风险/经营/创新/招聘）",
+            "match_type": "企业尽调评估（聚合 5 大业务域：工商/风险/经营/创新/招聘）",
             "data_scope": f"覆盖 {n_sources}/5 大数据源，{len(sections)} 个明细章节，{len(insights)} 条跨维度洞察",
             "products": [
                 "企业大数据",
@@ -1237,6 +1237,6 @@ def build_direct_payload(
     ) + int((probe_res or {}).get("probed_subsidiaries") or 0) + int(((probe_res or {}).get("channel_snapshot") or {}).get("bidding_count") or 0)
     reviewed["data_source"]["data_hygiene"] = {
         "raw_records": raw_cnt,
-        "summary_text": f"多域 MCP 回数已执行主体归一、列表去重及缺失值核查（核查明细记录 {raw_cnt} 条）。",
+        "summary_text": f"多域原始数据已执行主体归一、列表去重及缺失值核查（核查明细记录 {raw_cnt} 条）。",
     }
     return synthesize_dd_conclusions(reviewed)

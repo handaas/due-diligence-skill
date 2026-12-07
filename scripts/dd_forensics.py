@@ -436,7 +436,7 @@ def build_dd_forensics(
         bad_names = [s["name"] for s in sub_contagion if s.get("has_contagion")]
         contradictions.append({
             "rule_id": "DD-L4-01",
-            "title": "重点对外投资子公司跨 MCP 风险传导预警",
+            "title": "重点对外投资子公司风险传导预警",
             "dimension_a": f"已穿透核验 {len(sub_contagion)} 家下属/被投主体",
             "dimension_b": f"{len(bad_names)} 家触发司法或执行红线（{'、'.join(bad_names[:3])}）",
             "severity": "Red Flag" if any(s.get("severity") == "高关注" for s in sub_contagion) else "交割先决条件(CP)",

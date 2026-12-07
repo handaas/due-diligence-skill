@@ -361,7 +361,7 @@ def build_dd_workbook(payload: Mapping[str, Any], output_path: str | pathlib.Pat
     r = _write_table(ws6, r, ["规则编号", "处置分级", "跨维冲突主题", "正向/在营表象维度", "冲突/异常曝光维度", "建议交易处置（Red Flag / CP / 监控）"], c_rows, [12, 18, 28, 28, 30, 42], wrap_cols={3, 4, 5, 6}, center_cols={1, 2}, severity_col=2)
 
     if deep_on:
-        ws6.cell(r, 1, f"二、重要子公司跨 MCP 风险传导（已穿透 {fkpis.get('probed_subsidiaries', 0)} 家 / 预警 {fkpis.get('contagion_alerts', 0)} 家）").font = _SEC_FONT
+        ws6.cell(r, 1, f"二、重要子公司风险传导（已穿透 {fkpis.get('probed_subsidiaries', 0)} 家 / 预警 {fkpis.get('contagion_alerts', 0)} 家）").font = _SEC_FONT
         r += 1
         sub_rows = [
             [

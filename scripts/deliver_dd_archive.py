@@ -112,7 +112,7 @@ def render_dd_archive_html(payload: Mapping[str, Any]) -> str:
             for r in (forensics.get("related_counterparties") or [])
         ) or '<tr><td colspan="5" style="color:#64748b;">在已探测的标讯及上下游对手方中，暂未发现隐性股权或高管交叉。</td></tr>'
         l4_kv_html = (
-            f'<div class="kv"><div class="k">子公司跨MCP穿透</div><div class="v">已探 {fkpis.get("probed_subsidiaries", 0)} 家｜传导预警 {fkpis.get("contagion_alerts", 0)} 家</div></div>'
+            f'<div class="kv"><div class="k">子公司深度穿透</div><div class="v">已探 {fkpis.get("probed_subsidiaries", 0)} 家｜传导预警 {fkpis.get("contagion_alerts", 0)} 家</div></div>'
             f'<div class="kv"><div class="k">对手方隐性关联</div><div class="v">{fkpis.get("related_counterparties", 0)} 家</div></div>'
             f'<div class="kv"><div class="k">标讯/上下游生态样本</div><div class="v">标讯 {ch_snap.get("bidding_count", 0)} / 客户 {ch_snap.get("customer_samples", 0)} / 供应商 {ch_snap.get("supplier_samples", 0)}</div></div>'
         )

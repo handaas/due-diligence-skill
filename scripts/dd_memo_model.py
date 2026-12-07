@@ -103,15 +103,15 @@ def _sample_demo_dossier(enterprise: str) -> Dict[str, Any]:
     return {
         "is_demo_sample": True,
         "subject_name": enterprise or "示例目标科技有限公司",
-        "banner_note": "【样例演练（非实采数据）】当前处于离线 --dry-run 且未配置 reports_探迹/ 缓存，交付物使用带边界标注的演练数据演示结构；真实尽调请移除 --dry-run 运行。",
+        "banner_note": "【样例演练（非实采数据）】当前处于离线样例演练，交付物使用带边界标注的演练数据演示结构。",
         "subject_confirmed": False,
-        "confirm_reason": "离线 --dry-run 演练模式（主体尚未实采核验）",
+        "confirm_reason": "离线样例演练（主体尚未实采核验）",
         "verdict_level": "样例演练 · 不构成尽调结论",
-        "verdict_recommendation": "接入真实 MCP 并确认主体后核查",
+        "verdict_recommendation": "接入实时数据源并确认主体后核查",
         "verdict_summary": "离线演练样例，仅用于预览尽调备忘录与 DDRL 核验清单交付结构。",
         "methodology_note": (
             "1) 七类司法维度严格分列，绝不跨类合并为案件总数；"
-            "2) 本 Skill 绝不生成未经验证的自定义综合分或'低风险'背书；"
+            "2) 本报告不生成未经验证的自定义综合分或'低风险'背书；"
             "3) 股权及投资比例严格保留上游原始精度。"
         ),
         "identity": {
