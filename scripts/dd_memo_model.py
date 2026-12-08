@@ -356,7 +356,7 @@ def build_dd_dossier_model(payload: Mapping[str, Any], *, dry_run: bool = False)
             red_flags.append({
                 "severity": "高优先级红旗",
                 "dimension": label,
-                "fact": f"上游返回 {label} {c} 条",
+                "fact": f"公开记录显示 {label} {c} 条",
                 "action": "强制纳入交割先决条件（CP）与专项赔偿条款核验范围",
             })
     for label, rows, key in (

@@ -71,9 +71,10 @@ def generate_deliverables(payload: Dict[str, Any], out_dir: pathlib.Path) -> Lis
     docx_path = out_dir / f"尽调风险备忘录与红旗报告_{safe_name}.docx"
     xlsx_path = out_dir / f"尽调核查清单与DDRL台账_{safe_name}.xlsx"
     archive_path = out_dir / f"尽调风险与证据核验档案_{safe_name}.html"
-    build_dd_docx(payload, docx_path)
+    archive_html = render_dd_archive_html(payload)
+    archive_path.write_text(archive_html, encoding="utf-8")
+    build_dd_docx(payload, docx_path, cockpit_html=archive_html)
     build_dd_workbook(payload, xlsx_path)
-    archive_path.write_text(render_dd_archive_html(payload), encoding="utf-8")
     deliverables = [
         {"kind": "docx", "title": "尽调风险备忘录（DD Risk Memo）", "path": str(docx_path)},
         {"kind": "xlsx", "title": "尽调核查清单与DDRL台账（5-Sheet Excel）", "path": str(xlsx_path)},

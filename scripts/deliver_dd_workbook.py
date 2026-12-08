@@ -14,6 +14,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 
 from dd_memo_model import build_dd_dossier_model
 from dd_forensics import build_dd_forensics
+from v2_visual_kit import sanitize_scope_copy
 
 
 def _fmt_nested(val: Any) -> str:
@@ -44,7 +45,9 @@ def _excel_scalar(val: Any) -> Any:
     if val in (None, "", [], {}):
         return "-"
     if isinstance(val, (Mapping, list, tuple)):
-        return _fmt_nested(val)
+        return sanitize_scope_copy(_fmt_nested(val))
+    if isinstance(val, str):
+        return val if val.startswith("=") else sanitize_scope_copy(val)
     return val
 
 
@@ -259,7 +262,7 @@ def build_dd_workbook(payload: Mapping[str, Any], output_path: str | pathlib.Pat
         [x.get("category"), x.get("field"), x.get("count") if x.get("count") is not None else x.get("count_display"), x.get("note")]
         for x in (model.get("litigation_categories") or [])
     ]
-    r = _write_table(ws3, r, ["司法维度", "上游字段名", "独立统计数", "统计口径与核验要求"], lit_rows, [22, 22, 16, 56], wrap_cols={4}, center_cols={2, 3})
+    r = _write_table(ws3, r, ["司法维度", "统计口径标识", "独立统计数", "统计口径与核验要求"], lit_rows, [22, 22, 16, 56], wrap_cols={4}, center_cols={2, 3})
     ws3.cell(r, 1, "二、开庭公告明细").font = _SEC_FONT
     r += 1
     hr_rows = [[x.get("案号"), x.get("案由"), x.get("法院"), x.get("相关主体"), x.get("开庭/发布日期")] for x in (model.get("hearings") or [])]
@@ -276,7 +279,7 @@ def build_dd_workbook(payload: Mapping[str, Any], output_path: str | pathlib.Pat
     ws4.cell(r, 1, "一、风险维度分项计次").font = _SEC_FONT
     r += 1
     rd_rows = [[x.get("风险维度"), x.get("记录数")] for x in (model.get("risk_dims") or [])]
-    r = _write_table(ws4, r, ["风险维度", "上游记录数"], rd_rows, [26, 18], center_cols={2})
+    r = _write_table(ws4, r, ["风险维度", "公开记录数"], rd_rows, [26, 18], center_cols={2})
     ws4.cell(r, 1, "二、行政合规、欠税破产及抵质押明细汇集").font = _SEC_FONT
     r += 1
     merged_rows: List[List[Any]] = []
@@ -342,8 +345,8 @@ def build_dd_workbook(payload: Mapping[str, Any], output_path: str | pathlib.Pat
     r = _banner(
         ws6,
         6,
-        f"{model['subject_name']} · 跨维矛盾核销（Red Flag / CP）" + ("与关联方深层穿透" if deep_on else "（L3）"),
-        str(forensics.get("methodology") or ""),
+        f"{model['subject_name']} · 跨维矛盾核销（Red Flag / CP）" + ("与关联方深层穿透" if deep_on else ""),
+        sanitize_scope_copy(forensics.get("methodology") or ""),
     )
     ws6.cell(r, 1, "一、跨维矛盾与交割先决条件（CP）映射台账").font = _SEC_FONT
     r += 1

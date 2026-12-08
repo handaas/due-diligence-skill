@@ -333,7 +333,7 @@ def _dry_run_dd_forensics(enterprise: str) -> Dict[str, Any]:
             "top_suppliers": "示例精密传感科技有限公司、示例电子元器件厂",
         },
         "probe_errors": [],
-        "methodology": "【样例演练】融合 L3 跨维度悖论检测与 Red Flag/CP 处置映射，及 L4 核心子公司风险传导与上下游/标讯对手方关联穿透。",
+        "methodology": "【样例演练】融合跨维度悖论检测与 Red Flag/CP 处置映射，及核心子公司风险传导与上下游/标讯对手方关联穿透。",
     }
 
 
@@ -376,7 +376,7 @@ def build_dd_forensics(
     contradictions: List[Dict[str, str]] = []
     if tax or bank or sx_cnt > 0 or xg_cnt > 0:
         contradictions.append({
-            "rule_id": "DD-L3-01",
+            "rule_id": "DD-R01",
             "title": "重大信用/欠税/限高红线触发一票否决核查",
             "dimension_a": f"在营状态：{identity.get('经营状态', '-')}",
             "dimension_b": f"失信({sx_cnt}) / 限高({xg_cnt}) / 欠税({len(tax)}) / 破产({len(bank)})",
@@ -385,7 +385,7 @@ def build_dd_forensics(
         })
     if (pat_total >= 5 or rec_jobs >= 5) and (mortgages or ip_pledges or exec_cnt > 0):
         contradictions.append({
-            "rule_id": "DD-L3-02",
+            "rule_id": "DD-R02",
             "title": "研发扩张 / 扩招活跃度与资产抵质押或被执行冲突",
             "dimension_a": f"专利 {pat_total} 件 / 在招岗位 {rec_jobs} 个",
             "dimension_b": f"动产抵押 {len(mortgages)} 笔 / 知产出质 {len(ip_pledges)} 笔 / 被执行 {exec_cnt} 条",
@@ -394,7 +394,7 @@ def build_dd_forensics(
         })
     if (up_score is not None and up_score >= 80) and (exec_cnt > 0 or kt_cnt > 0 or ws_cnt > 0):
         contradictions.append({
-            "rule_id": "DD-L3-03",
+            "rule_id": "DD-R03",
             "title": "上游模型高评分与司法涉诉曝光背离",
             "dimension_a": f"上游风险评分 {up_score}（{model.get('upstream_level', '-')}）",
             "dimension_b": f"开庭 {kt_cnt} / 裁判 {ws_cnt} / 被执行 {exec_cnt}",
@@ -409,7 +409,7 @@ def build_dd_forensics(
     ]
     if abn_subs:
         contradictions.append({
-            "rule_id": "DD-L3-04",
+            "rule_id": "DD-R04",
             "title": "对外投资序列含非存续/已注销主体",
             "dimension_a": f"对外投资总数 {len(investments)} 家",
             "dimension_b": f"含非存续/注销主体 {len(abn_subs)} 家（{'、'.join(abn_subs[:3])}）",
@@ -418,7 +418,7 @@ def build_dd_forensics(
         })
     if (risk_dims.get("行政处罚", 0) > 0 or risk_dims.get("经营异常", 0) > 0):
         contradictions.append({
-            "rule_id": "DD-L3-05",
+            "rule_id": "DD-R05",
             "title": "行政处罚与经营异常历史整改核验",
             "dimension_a": f"主体经营状态：{identity.get('经营状态', '-')}",
             "dimension_b": f"行政处罚 {risk_dims.get('行政处罚', 0)} 条 / 经营异常 {risk_dims.get('经营异常', 0)} 条",
@@ -435,7 +435,7 @@ def build_dd_forensics(
     if any(s.get("has_contagion") for s in sub_contagion):
         bad_names = [s["name"] for s in sub_contagion if s.get("has_contagion")]
         contradictions.append({
-            "rule_id": "DD-L4-01",
+            "rule_id": "DD-R06",
             "title": "重点对外投资子公司风险传导预警",
             "dimension_a": f"已穿透核验 {len(sub_contagion)} 家下属/被投主体",
             "dimension_b": f"{len(bad_names)} 家触发司法或执行红线（{'、'.join(bad_names[:3])}）",
@@ -444,7 +444,7 @@ def build_dd_forensics(
         })
     if rel_cps:
         contradictions.append({
-            "rule_id": "DD-L4-02",
+            "rule_id": "DD-R07",
             "title": "上下游或招投标对手方存在隐性股权/高管关联线索",
             "dimension_a": f"关联对方共 {len(rel_cps)} 家",
             "dimension_b": f"例：{'、'.join(r['counterparty'] for r in rel_cps[:2])}",
@@ -473,5 +473,5 @@ def build_dd_forensics(
         "related_counterparties": rel_cps,
         "channel_snapshot": ch_snap,
         "probe_errors": list(probe_result.get("errors") or []),
-        "methodology": "综合 L3 跨维度冲突/悖论规则（映射为 Red Flag / 交割先决条件 CP / 持续监控项）与 L4 子公司风险传导及标讯/渠道对手方隐性关联穿透。",
+        "methodology": "综合跨维度冲突/悖论规则（映射为 Red Flag / 交割先决条件 CP / 持续监控项）与子公司风险传导及标讯/渠道对手方隐性关联穿透。",
     }

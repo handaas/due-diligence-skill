@@ -10,10 +10,23 @@ from typing import Any, Dict, List, Mapping
 from dd_memo_model import build_dd_dossier_model
 from dd_forensics import build_dd_forensics
 from static_charts import embed_static_charts
+from v2_visual_kit import sanitize_scope_copy
 
 
 def _esc(val: Any) -> str:
-    return html.escape("" if val is None else str(val), quote=True)
+    return html.escape("" if val is None else sanitize_scope_copy(val), quote=True)
+
+
+def _num_val(val: Any) -> float | None:
+    if val in (None, "", "-", "—") or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = str(val).strip().replace(",", "").rstrip("%")
+    try:
+        return float(s)
+    except ValueError:
+        return None
 
 
 def _chart_block(title: str, chart_type: str, spec: Dict[str, Any]) -> str:
@@ -39,9 +52,31 @@ def render_dd_archive_html(payload: Mapping[str, Any]) -> str:
     vendor_js = vendor_path.read_text(encoding="utf-8") if vendor_path.exists() else ""
 
     lit_cats = list(model.get("litigation_categories") or [])
-    lit_pairs = [(r["category"], float(r["count"])) for r in lit_cats if isinstance(r.get("count"), int)]
+    lit_pairs = [
+        (r["category"], float(nv))
+        for r in lit_cats
+        if (nv := _num_val(r.get("count"))) is not None
+    ]
     risk_dims = list(model.get("risk_dims") or [])
-    dim_pairs = [(str(r.get("风险维度") or ""), float(r.get("记录数"))) for r in risk_dims if isinstance(r.get("记录数"), (int, float))]
+    dim_pairs = [
+        (str(r.get("风险维度") or ""), float(nv))
+        for r in risk_dims
+        if str(r.get("风险维度") or "").strip() and (nv := _num_val(r.get("记录数"))) is not None
+    ]
+    sh_pairs: List[tuple[str, float]] = []
+    for sh in (model.get("shareholders") or [])[:8]:
+        if not isinstance(sh, Mapping):
+            continue
+        snm = str(sh.get("股东名称") or "").strip()
+        pct = _num_val(sh.get("持股比例"))
+        if snm and pct is not None and pct > 0:
+            sh_pairs.append((snm[:14] + ("…" if len(snm) > 14 else ""), round(pct, 2)))
+
+    ddrl_items = list(model.get("ddrl_items") or [])
+    ddrl_dom_counts: Dict[str, int] = {}
+    for x in ddrl_items:
+        dom = str(x.get("domain") or "其他").strip()
+        ddrl_dom_counts[dom] = ddrl_dom_counts.get(dom, 0) + 1
 
     chart_blocks: List[str] = []
     if lit_pairs:
@@ -55,12 +90,29 @@ def render_dd_archive_html(payload: Mapping[str, Any]) -> str:
     if dim_pairs:
         chart_blocks.append(
             _chart_block(
-                "合规、经营异常与抵质押分项记录数",
+                "合规、经营异常与抵质押分项观察记录数",
                 "bar",
                 {"type": "bar", "orient": "v", "names": [p[0] for p in dim_pairs], "values": [p[1] for p in dim_pairs]},
             )
         )
-    if not chart_blocks:
+    if sh_pairs:
+        chart_blocks.append(
+            _chart_block(
+                "核心股东持股结构 Top 8（%）",
+                "bar",
+                {"type": "bar", "orient": "h", "names": [p[0] for p in sh_pairs][::-1], "values": [p[1] for p in sh_pairs][::-1]},
+            )
+        )
+    if ddrl_dom_counts and len(chart_blocks) < 4:
+        dom_sorted = sorted(ddrl_dom_counts.items(), key=lambda x: -x[1])
+        chart_blocks.append(
+            _chart_block(
+                "尽调核查清单（DDRL）按风险领域分布",
+                "bar",
+                {"type": "bar", "orient": "h", "names": [p[0] for p in dom_sorted][::-1], "values": [float(p[1]) for p in dom_sorted][::-1]},
+            )
+        )
+    if len(chart_blocks) < 2:
         qr = (payload.get("data_source") or {}).get("quality_report") or {}
         cov = int(qr.get("coverage_pct") or 0)
         pop, tot = qr.get("populated_sections", 0), qr.get("total_sections", 0)
@@ -124,9 +176,9 @@ def render_dd_archive_html(payload: Mapping[str, Any]) -> str:
         l4_kv_html = ""
         l4_tables_html = ""
     f_title = (
-        "深度尽调穿透：跨维矛盾核销（Red Flag / CP）· 子公司传导 · 对手方关联（L3+L4）"
+        "深度尽调穿透：跨维矛盾核销（Red Flag / CP）· 子公司传导 · 对手方关联"
         if deep_on
-        else "深度尽调核验：跨维矛盾核销（Red Flag / CP）（L3）"
+        else "深度尽调核验：跨维矛盾核销（Red Flag / CP）"
     )
     forensic_section_html = f"""
   <section class="card">
@@ -139,7 +191,6 @@ def render_dd_archive_html(payload: Mapping[str, Any]) -> str:
     {l4_tables_html}
   </section>"""
 
-    ddrl_items = list(model.get("ddrl_items") or [])
     domains = sorted({str(x.get("domain") or "") for x in ddrl_items if x.get("domain")})
     priorities = sorted({str(x.get("priority") or "") for x in ddrl_items if x.get("priority")})
     init_ddrl = "".join(

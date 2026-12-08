@@ -105,7 +105,7 @@ def _pagination_gate(report: Mapping[str, Any]) -> Dict[str, Any]:
 
 def _detail_conf(sample_n: int, gate: Mapping[str, Any], *, is_stats: bool = False, is_l4: bool = False) -> Tuple[str, float]:
     if is_l4:
-        return "高置信(跨源核验)", 1.0
+        return "高置信(多维交叉核验)", 1.0
     if is_stats:
         return "高置信(全量统计)", 0.95
     trunc = gate.get("truncated") or []
@@ -113,7 +113,7 @@ def _detail_conf(sample_n: int, gate: Mapping[str, Any], *, is_stats: bool = Fal
         return f"中置信(样本{sample_n}条)", 0.85
     if trunc and sample_n > 0:
         lbl, f, t = trunc[0]
-        return f"样本观察({f}/{t}条，建议--max-pages 5)", 0.68
+        return f"样本观察({f}/{t}条，可扩样复核)", 0.68
     if sample_n > 0:
         return f"样本观察(样本{sample_n}条)", 0.72
     return "线索观察(待补采)", 0.60
@@ -216,7 +216,7 @@ def _apply_conclusions(
             extra_bits.append(consolidated_limit_note)
         if gate["small_truncated"]:
             lbl, f, t = gate["truncated"][0]
-            gate_txt = f"采样边界提示：{lbl}当前仅采集 {f}/{t} 条，明细级规律标注为「样本观察」，如需全量统计请使用 --max-pages 5 或更高预算。"
+            gate_txt = f"采样边界提示：{lbl}当前仅采集 {f}/{t} 条，明细级规律标注为「样本观察」，如需全量统计可扩大分页采样范围复核。"
             if "采样边界提示" not in str(caliber.get("limit") or ""):
                 extra_bits.append(gate_txt)
         if extra_bits:
@@ -238,7 +238,7 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
         sev = "P0红线" if "红旗" in str(c.get("severity") or "") or "Red" in str(c.get("severity") or "") else "高关注"
         conf, cs = _detail_conf(0, gate, is_stats=True)
         out.append(_mk(
-            sev, conf, cs, f"L3跨维矛盾核销({c.get('rule_id', 'DD')})",
+            sev, conf, cs, f"跨维矛盾核销({c.get('rule_id', 'DD')})",
             f"{c.get('title')}：{c.get('dimension_a')} vs {c.get('dimension_b')}",
             f"交易定级：{c.get('severity', '-')}",
             str(c.get("disposition") or "纳入交割先决条件(CP)专项核验"),
@@ -261,7 +261,7 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
     if subs:
         conf, cs = _detail_conf(len(subs), gate, is_l4=True)
         out.append(_mk(
-            "高关注", conf, cs, "L4控股/参股子公司风险传导",
+            "高关注", conf, cs, "控股/参股子公司风险传导",
             f"穿透 {len(f.get('subsidiary_contagion') or [])} 家被投子公司，检出 {len(subs)} 家存在失信/限高/被执行传导（首家：{subs[0].get('name')}）",
             f"暴露明细：{subs[0].get('risk_flags', '-')}",
             "将高危并表子公司纳入交割前剥离清单或要求原股东出具全额兜底赔偿承诺",
@@ -272,7 +272,7 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
     if rcps:
         conf, cs = _detail_conf(len(rcps), gate, is_l4=True)
         out.append(_mk(
-            "高关注", conf, cs, "L4隐性关联客商交易排查",
+            "高关注", conf, cs, "隐性关联客商交易排查",
             f"穿透核心客户/供应商发现 {len(rcps)} 家隐性关联对手方（首家：{rcps[0].get('counterparty')}）",
             f"交叉证据：{rcps[0].get('evidence_chain', '-')}",
             "要求目标公司披露全部关联交易定价公允性、资金流水及独立审计意见",
