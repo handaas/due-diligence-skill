@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""V2 Step 2 — Compile data.json (+ optional ai_insights.json) into full flagship deliverables.
+"""V3 Step 2 — Compile data.json (+ optional ai_insights.json) into final V3 deliverables.
 
-Zero legacy report.html / report.md duplication, zero draft yellow banner.
-Produces:
-  1. Single Flagship Dual-Mode HTML (Interactive Board + Native A4 Print/PDF)
-  2. Domain-Native Office Deliverables (.xlsx / .docx / .pptx)
-  3. IM Decision Brief (.md)
-  4. Clean structured data.json
-  5. Optional Publication-Grade A4 PDF (`--pdf`)
-Automatically executes `verify_gate.py` at completion.
+Final V3 deliverables for ALL scenarios (`standard` and `ma_compare`) of `due-diligence-skill`:
+  1. Editable Institutional Word Report (`.docx`) with dark-navy cover, colored one-sentence
+     `数据洞察`, 2x Retina embedded charts (rasterized from in-memory SVG), clean tables, and
+     bottom appendices (`口径与边界` + `指标口径与专业术语注释` only).
+  2. Clean structured `data.json`.
+
+Retired formats (`.html`, `.xlsx`, `.md`, `.pdf`, `.pptx`) are never emitted and any stale
+retired files in `output_dir` are purged on compile. CLI `--pdf` is accepted as a harmless no-op
+for caller compatibility. Automatically executes `verify_gate.py` at completion.
 """
 from __future__ import annotations
 
@@ -22,14 +23,86 @@ import sys
 from typing import Any, Dict, List, Mapping, Optional
 
 from common import json_dumps, print_json
-from v2_visual_kit import (
-    BRIEF_PREFIX,
-    cockpit_html_to_pdf,
-    enhance_flagship_html,
-    render_domain_brief_md,
-    sanitize_scope_copy,
+from dd_scenarios import get_scenario_meta, normalize_ma_bidding_payload, resolve_scenario_mode
+from deliver_dd_scenarios import (
+    build_ma_compare_docx,
+    render_ma_compare_html,
 )
+from v2_visual_kit import sanitize_scope_copy
 from verify_gate import verify_directory
+
+_RETIRED_SUFFIXES = (".html", ".htm", ".xlsx", ".md", ".pdf", ".pptx")
+
+_LEGACY_DD_COPY = {
+    "【P0红线｜高置信(多维交叉核验)】": "【优先核查】",
+    "[P0红线]": "[优先核查]",
+    "核心子公司风险传导穿透": "重点子公司风险及对母公司的影响",
+    "启动一票否决评估；未全部履行撤销前暂缓交割放款": "核实义务是否已全部履行、相关限制是否已撤销。在取得证明前，建议暂缓放款和交割",
+    "列为交割先决条件（CP）要求标的方提供该案执行完毕/和解撤销证明，不构成一票否决": "建议将提供执行完毕或和解撤销证明列为交割先决条件。该案本身不足以否决交易",
+    "；不作为低风险背书）": "）",
+    "定向核销，非一票否决项": "逐项核实，暂不据此否决交易",
+    "（存在司法暴露，需人工核验；不作低风险背书）；不作为低风险背书": "，另有司法记录需要核实",
+    "（存在司法暴露，需人工核验；不作低风险背书）": "，另有司法记录需要核实",
+    "暂缓交割 / 启动一票否决与专项红旗核销": "暂缓放款和交割，核实重大风险及处置进展",
+    "附条件推进（定向 CP 核销近12月新增事项）": "核实近12个月新增事项，并列入交割先决条件",
+    "启动律所/会计师专项红旗核销，在未取得完税、结案与解押证明前暂缓交割放款": "请律师和会计师复核完税、结案和解除抵押证明，取得相关证明前暂缓放款和交割",
+    "列为交易重大红旗与一票否决核查项：未取得全部清偿结案、撤销限高及完税证明前暂缓交割放款": "取得清偿结案、撤销限高及完税证明前，建议暂缓放款和交割",
+    "当前存续与近12月硬红旗汇总": "重大风险事项（当前存续及近12个月）",
+    "最高优先级尽调红旗": "需优先核查的重大风险",
+    "高优先级尽调红旗": "需优先核查的重大风险",
+    "高优先级红旗": "重大风险",
+    "绿灯 / 黄灯 / 红灯": "可推进尽调 / 补充核验 / 暂缓交易",
+    "红灯一票否决": "暂缓交易",
+    "黄灯附条件尽调": "补充核验后推进",
+    "绿灯通过": "可推进尽调",
+    "红灯阻断标的": "建议暂缓交易的标的",
+    "黄灯附条件标的": "需补充核验的标的",
+    "绿灯通过标的": "可推进尽调的标的",
+    "红黄绿灯准入初筛": "交易推进条件初筛",
+    "投并购红黄绿灯分层初筛": "并购候选标的推进建议",
+    "准入闸口结论": "交易推进建议",
+    "双轨风险准入闸口": "交易推进建议",
+    "尽调准入闸口": "交易推进建议",
+    "双轨准入闸口": "交易推进建议",
+    "·准入闸口": "的交易推进建议",
+    "（一票否决硬红线）": "",
+    "硬红线触发一票否决核查": "重大风险",
+    "暂缓交割 / 启动一票否决与专项风险核销": "暂缓放款和交割，核实重大风险及处置进展",
+    "跨维矛盾核销": "交易记录差异核查",
+    "司法暴露达到人工核验门禁，不予综合评级；需按案由、时间、标的金额和主体相关性复核。": "司法记录需按案由、时间、标的金额及主体关联逐项核验，暂缓综合评级。",
+    "存在扩张活动线索，但司法暴露触发人工核验门禁，不能解释为稳健扩张或风险可控。": "已发现业务扩张线索。评估经营稳定性前，需核验相关司法记录。",
+    "司法暴露触发人工核验门禁；展示数量不代表案件去重后数量，需核验日期、案号、案由、标的和主体关联。": "本节按记录计数。需核验日期、案号、案由、标的金额及主体关联，并识别同一案件的多条记录。",
+    "避免历史陈案误杀当前清洁主体": "按日期及移出状态区分历史记录与当前风险",
+    "候选池分化清晰：": "",
+    "（当前清洁，仅存历史陈案）": "（仅有历史被执行记录）",
+    "（须定向 CP 核销近12月新增事项）": "（需核实近12个月新增事项）",
+    "（须定向 CP 核销）": "（需核实交割先决条件）",
+    "（当前清洁）": "",
+    "剔除历史陈案误杀 · 捕获近12月局部背离": "模型评分与近12个月被执行记录对照",
+    "未误杀降级": "按历史记录列示",
+    "当前清洁·仅存历史": "仅有历史记录",
+    "研发专利护城河": "研发与专利",
+    "双轨风控洁净度": "司法及信用风险评分",
+    "风控洁净优先推荐关注": "建议优先考虑",
+    "研发与招采护城河": "专利与中标情况",
+    "Red Flag": "重大风险",
+    "P3 正常清洁": "P3 未发现相关记录",
+    "P2 历史残留": "P2 仅有历史记录",
+    "P1 近期预警": "P1 需补充核验",
+    "P0 高危传导": "P0 需优先核查",
+    "P0 高危": "需优先核查",
+    "P0 限高/高频执行传导": "限高或多次被执行事项，需优先核查",
+    "暂无司法红线命中": "已核查的公开司法记录中未发现相关事项",
+}
+_LEGACY_DD_DISPLAY_KEYS = {
+    "关键记录",
+    "abstract", "action", "attention_points", "attention_text", "body", "clue", "conclusion",
+    "contagion_tier", "detail", "dimension", "disposition", "evidence", "executive_summary", "fact",
+    "feature", "gate_label", "headline", "hint", "interpretation", "label", "layer",
+    "level", "limit", "match_type", "methodology", "methodology_note", "recommendation", "sentence", "severity",
+    "status", "summary", "summary_line", "summary_verdict", "tag", "title", "topic", "value", "verdict",
+    "verdict_level", "verdict_recommendation",
+}
 
 
 def _safe_filename(name: str) -> str:
@@ -37,8 +110,17 @@ def _safe_filename(name: str) -> str:
     return (cleaned or "企业分析")[:40]
 
 
+def _purge_retired_files(out_dir: pathlib.Path) -> None:
+    for item in out_dir.iterdir():
+        if item.is_file() and item.suffix.lower() in _RETIRED_SUFFIXES:
+            item.unlink()
+
+
 def _merge_ai_insights(payload: Dict[str, Any], insights: Mapping[str, Any]) -> Dict[str, Any]:
     out = copy.deepcopy(payload)
+    if isinstance(insights.get("data_insights"), list) and insights.get("data_insights"):
+        out["data_insights"] = list(insights["data_insights"])
+        out["data_insights_source"] = "ai_override"
     ds = out.setdefault("data_source", {})
     exec_hl = insights.get("executive_highlights")
     if isinstance(exec_hl, list) and exec_hl:
@@ -58,15 +140,19 @@ def _scrub_user_copy(obj: Any, *, key: str = "") -> Any:
     if key in (
         "mcp_server", "mcp_servers", "server", "server_name", "server_dir",
         "tool", "tools", "analysis_mode", "keywordType", "schema_version",
-        "report_type", "domain", "kind", "path", "url",
+        "report_type", "domain", "kind", "path", "url", "scenario_mode",
+        "subject", "raw", "raw_records", "raw_calls",
     ):
         return obj
     if key == "products" and isinstance(obj, list):
         return [_scrub_user_copy(x) for x in obj]
     if isinstance(obj, str):
+        if key in _LEGACY_DD_DISPLAY_KEYS:
+            for old, new in _LEGACY_DD_COPY.items():
+                obj = obj.replace(old, new)
         return sanitize_scope_copy(obj)
     if isinstance(obj, list):
-        return [_scrub_user_copy(x) for x in obj]
+        return [_scrub_user_copy(x, key=key) for x in obj]
     if isinstance(obj, dict):
         return {k: _scrub_user_copy(v, key=str(k)) for k, v in obj.items()}
     return obj
@@ -94,73 +180,66 @@ def compile_deliverables(
     ai_insights: Optional[Mapping[str, Any]] = None,
     emit_pdf: bool = False,
 ) -> Dict[str, Any]:
+    _ = emit_pdf  # V3 compatibility no-op: never emit standalone PDF
+    _ndg_dir = str(pathlib.Path(__file__).resolve().parent)
+    if _ndg_dir not in sys.path:
+        sys.path.insert(0, _ndg_dir)
+    from no_data_guard import abort_if_no_data as _abort_if_no_data
+    _abort_if_no_data(payload, domain_slug="due-diligence-skill", domain_label="投资与合规尽职调查")
     out_dir = pathlib.Path(output_dir).expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
-    for legacy_name in ("report.html", "report.md"):
-        leg = out_dir / legacy_name
-        if leg.is_file():
-            leg.unlink()
+    _purge_retired_files(out_dir)
 
     bundle = _clean_v2_bundle(payload)
+    normalize_ma_bidding_payload(bundle)
     if isinstance(ai_insights, Mapping) and ai_insights:
-        bundle = _merge_ai_insights(bundle, ai_insights)
+        bundle = _merge_ai_insights(bundle, _scrub_user_copy(ai_insights))
 
-    import compose_fusion_report as _domain_entry
-    deliverables = list(_domain_entry.generate_deliverables(bundle, out_dir) or [])
-    # Enhance generated domain HTML into V2 Flagship Dual-Mode HTML
-    for item in deliverables:
-        p = pathlib.Path(str(item.get("path") or ""))
-        if p.is_file() and p.suffix.lower() == ".html":
-            raw_html = p.read_text(encoding="utf-8")
-            p.write_text(enhance_flagship_html(raw_html, bundle), encoding="utf-8")
-        elif p.is_file() and p.suffix.lower() == ".md":
-            raw_md = p.read_text(encoding="utf-8")
-            p.write_text(sanitize_scope_copy(raw_md), encoding="utf-8")
+    from report_evidence import enrich_report
+    enrich_report(bundle, "due-diligence")
 
-    # Ensure the IM Decision Brief Markdown is always freshly rendered from the current bundle
-    domain_md = [
-        pathlib.Path(str(item.get("path") or ""))
-        for item in deliverables
-        if str(item.get("path") or "").lower().endswith(".md") and pathlib.Path(str(item.get("path") or "")).is_file()
-    ]
-    if not domain_md:
-        for old_md in out_dir.glob("*.md"):
-            if old_md.is_file():
-                old_md.unlink()
-        subj = bundle.get("subject") or {}
-        safe_name = _safe_filename(str(subj.get("enterprise") or subj.get("keywords") or subj.get("matchKeyword") or subj.get("match_raw") or "企业分析"))
-        brief_path = out_dir / f"{BRIEF_PREFIX}_{safe_name}.md"
-        brief_path.write_text(render_domain_brief_md(bundle), encoding="utf-8")
-        deliverables.append({"kind": "brief_md", "title": f"{BRIEF_PREFIX}（摘要速报）", "path": str(brief_path)})
+    from data_insights_engine import build_data_insights as _build_di
+    bundle["data_insights"] = _build_di(bundle)
+
+    scen_mode = resolve_scenario_mode(bundle)
+    meta = get_scenario_meta(scen_mode)
+    subj = bundle.get("subject") or {}
+    safe_name = _safe_filename(str(subj.get("enterprise") or subj.get("keywords") or subj.get("matchKeyword") or subj.get("match_raw") or "企业分析"))
+
+    deliverables: List[Dict[str, str]] = []
+    if scen_mode == "ma_compare":
+        docx_path = out_dir / f"{meta['docx_prefix']}_{safe_name}.docx"
+        # Render HTML strictly in memory to extract pre-rendered ECharts SVGs for 2x Retina Word charts
+        cockpit_html = render_ma_compare_html(bundle)
+        build_ma_compare_docx(bundle, docx_path, cockpit_html=cockpit_html)
+        deliverables = [
+            {"kind": "docx", "title": f"{meta['docx_prefix']}（Word可编辑）", "path": str(docx_path)},
+        ]
     else:
-        bp0 = domain_md[0]
-        for old_md in out_dir.glob("*.md"):
-            if old_md.is_file() and old_md.resolve() != bp0.resolve():
-                old_md.unlink()
-        btxt = sanitize_scope_copy(bp0.read_text(encoding="utf-8"))
-        if "口径与边界" not in btxt or "术语注释" not in btxt:
-            btxt = btxt.rstrip() + "\n\n" + render_domain_brief_md(bundle)
-        bp0.write_text(btxt, encoding="utf-8")
+        import compose_fusion_report as _domain_entry
+        raw_delivs = list(_domain_entry.generate_deliverables(bundle, out_dir) or [])
+        deliverables = [
+            d for d in raw_delivs
+            if str(d.get("kind") or "") == "docx" or str(d.get("path") or "").lower().endswith(".docx")
+        ]
 
-    # Optional A4 PDF directly from the Single Flagship HTML
-    if emit_pdf:
-        html_files = sorted(p for p in out_dir.glob("*.html") if p.name != "report.html")
-        if html_files:
-            main_html = html_files[0]
-            pdf_path = main_html.with_suffix(".pdf")
-            cockpit_html_to_pdf(main_html.read_text(encoding="utf-8"), pdf_path)
-            deliverables.append({"kind": "pdf", "title": "A4 PDF 正式报告", "path": str(pdf_path)})
+    _purge_retired_files(out_dir)
 
     data_path = out_dir / "data.json"
-    if not any(d.get("kind") == "data_json" for d in deliverables):
-        deliverables.append({"kind": "data_json", "title": "结构化分析数据包", "path": str(data_path)})
+    deliverables.append({"kind": "data_json", "title": "结构化分析数据包", "path": str(data_path)})
     bundle["deliverables"] = deliverables
     data_path.write_text(json_dumps(bundle, pretty=True), encoding="utf-8")
+
+    from report_layout_flow import apply_institutional_docx_flow as _apply_docx_flow
+    for _dx_p in out_dir.glob("*.docx"):
+        if _dx_p.is_file() and not _dx_p.name.startswith("~$"):
+            _apply_docx_flow(_dx_p, bundle)
 
     gate = verify_directory(out_dir)
     return {
         "ok": gate["ok"],
         "output_dir": str(out_dir),
+        "scenario_mode": scen_mode,
         "ai_insights_applied": bool((bundle.get("data_source") or {}).get("ai_insights_applied")),
         "deliverables": deliverables,
         "verify_gate": gate,
@@ -168,11 +247,11 @@ def compile_deliverables(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="V2 Step 2: Compile data.json (+ optional ai_insights.json) into flagship deliverables.")
+    parser = argparse.ArgumentParser(description="V3 Step 2: Compile data.json (+ optional ai_insights.json) into Word (.docx) + data.json deliverables.")
     parser.add_argument("--input", required=True, help="Input data.json path")
     parser.add_argument("--insights", help="Optional ai_insights.json from host AI agent")
     parser.add_argument("--output-dir", required=True, help="Output directory")
-    parser.add_argument("--pdf", action="store_true", help="Also export publication-grade A4 PDF from the Flagship HTML")
+    parser.add_argument("--pdf", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
 
     payload = json.loads(pathlib.Path(args.input).expanduser().resolve().read_text(encoding="utf-8"))

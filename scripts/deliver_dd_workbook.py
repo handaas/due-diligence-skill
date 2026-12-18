@@ -178,7 +178,7 @@ def _write_table(
             cell = ws.cell(cur, c_i, cell_val)
             txt = str(cell.value)
             if severity_col == c_i:
-                if "红旗" in txt or "阻断" in txt or "异常" in txt:
+                if any(tag in txt for tag in ("重大风险", "红旗", "阻断", "异常")):
                     cell.fill = _RED_FILL
                     cell.font = _BOLD_FONT
                 elif "关注" in txt or "核查" in txt:
@@ -208,26 +208,32 @@ def build_dd_workbook(payload: Mapping[str, Any], output_path: str | pathlib.Pat
     )
     wb = openpyxl.Workbook()
 
-    # Sheet 1: 尽调红旗与核验总览
+    # Sheet 1: 尽调风险与核查事项
     ws1 = wb.active
-    ws1.title = "尽调红旗与核验总览"
+    ws1.title = "尽调风险与核查事项"
+    dual = payload.get("risk_dual_track") or model.get("risk_dual_track") or {}
+    forensics_pre = core.get("dd_forensics") or {}
+    gate = forensics_pre.get("gate_decision") or model.get("gate_decision") or {}
+    dev = forensics_pre.get("score_reality_deviation") or gate.get("score_reality_deviation") or {}
     ddrl_count = len(model.get("ddrl_items") or [])
     ddrl_end = max(5, 4 + ddrl_count)
-    r = _banner(ws1, 4, f"{model['subject_name']} · 投并购尽调红旗与核验总览", model["banner_note"])
-    ws1.cell(r, 1, "一、核查定性与 DDRL 进度（动态统计 Sheet5 状态列）").font = _SEC_FONT
+    r = _banner(ws1, 4, f"{model['subject_name']} · 并购尽调风险与核查事项", model["banner_note"])
+    ws1.cell(r, 1, "一、交易推进建议、评分核对与核验进度").font = _SEC_FONT
     r += 1
     summary_rows = [
-        ["主体确认状态", model.get("confirm_reason"), "核心定性", model.get("verdict_level")],
-        ["建议核验动作", model.get("verdict_recommendation"), "数据边界", model.get("methodology_note")],
+        ["交易推进建议", gate.get("gate_label") or model.get("verdict_level"), "建议核验动作", gate.get("recommendation") or model.get("verdict_recommendation")],
+        ["风险时效切分点", f"{dual.get('cutoff_date', '-')}（近12个月）", "时效双轨研判", dual.get("verdict", "-")],
+        ["评分-现实背离核验", f"{dev.get('severity', '无显著背离')}：{dev.get('headline', '-')}", "主体确认状态", model.get("confirm_reason")],
+        ["历史记录处置原则", gate.get("historical_note") or "-", "核查方法与边界", model.get("methodology_note")],
         ["DDRL 总条目数", f"=COUNTA('DDRL核验请求清单'!A5:A{ddrl_end})", "待核验数", f"=COUNTIF('DDRL核验请求清单'!G5:G{ddrl_end},\"待核验\")"],
         ["核验通过数", f"=COUNTIF('DDRL核验请求清单'!G5:G{ddrl_end},\"核验通过\")", "发现异常数", f"=COUNTIF('DDRL核验请求清单'!G5:G{ddrl_end},\"发现异常\")"],
     ]
-    r = _write_table(ws1, r, ["指标/字段", "值/公式", "指标/字段", "值/公式"], summary_rows, [22, 40, 22, 54], wrap_cols={2, 4})
+    r = _write_table(ws1, r, ["指标/字段", "值/公式", "指标/字段", "值/公式"], summary_rows, [22, 44, 22, 54], wrap_cols={2, 4})
 
-    ws1.cell(r, 1, "二、红旗风险清单（优先级排序）").font = _SEC_FONT
+    ws1.cell(r, 1, "二、重点风险核查清单（按优先级排序）").font = _SEC_FONT
     r += 1
     rf_rows = [[x.get("severity"), x.get("dimension"), x.get("fact"), x.get("action")] for x in (model.get("red_flags") or [])]
-    _write_table(ws1, r, ["风险级别", "核查维度", "公开事实与数值", "交割前核验要求"], rf_rows, [22, 24, 42, 50], wrap_cols={3, 4}, center_cols={1}, severity_col=1)
+    _write_table(ws1, r, ["风险级别", "核查维度", "公开事实与时效分层", "交割前核验要求"], rf_rows, [22, 24, 44, 52], wrap_cols={3, 4}, center_cols={1}, severity_col=1)
     ws1.freeze_panes = "A6"
 
     # Sheet 2: 主体身份与股权投资
@@ -240,7 +246,14 @@ def build_dd_workbook(payload: Mapping[str, Any], output_path: str | pathlib.Pat
     ws2.cell(r, 1, "二、主要股东结构").font = _SEC_FONT
     r += 1
     sh_rows = [
-        [x.get("股东名称"), x.get("股东类型"), x.get("持股比例"), x.get("认缴出资"), x.get("实缴出资"), x.get("认缴日期")]
+        [
+            x.get("股东名称"),
+            x.get("股东类型"),
+            x.get("持股比例"),
+            x.get("认缴金额") or x.get("认缴出资") or "-",
+            x.get("实缴金额") or x.get("实缴出资") or "-",
+            x.get("认缴日期") or "-",
+        ]
         for x in (model.get("shareholders") or [])
     ]
     r = _write_table(ws2, r, ["股东名称", "股东类型", "持股比例(原始)", "认缴出资", "实缴出资", "认缴日期"], sh_rows, [32, 16, 16, 18, 18, 16], wrap_cols={1}, center_cols={2, 3, 6}, prune_empty=True)
@@ -265,13 +278,67 @@ def build_dd_workbook(payload: Mapping[str, Any], output_path: str | pathlib.Pat
     r = _write_table(ws3, r, ["司法维度", "统计口径标识", "独立统计数", "统计口径与核验要求"], lit_rows, [22, 22, 16, 56], wrap_cols={4}, center_cols={2, 3})
     ws3.cell(r, 1, "二、开庭公告明细").font = _SEC_FONT
     r += 1
-    hr_rows = [[x.get("案号"), x.get("案由"), x.get("法院"), x.get("相关主体"), x.get("开庭/发布日期")] for x in (model.get("hearings") or [])]
-    r = _write_table(ws3, r, ["案号", "案由", "审理法院", "相关主体", "开庭/发布日期"], hr_rows, [24, 24, 24, 34, 18], wrap_cols={1, 2, 4}, center_cols={5})
+    hr_rows = [[x.get("案号"), x.get("案由"), x.get("法院"), x.get("相关主体"), x.get("开庭/发布日期"), x.get("时效分层") or "-"] for x in (model.get("hearings") or [])]
+    r = _write_table(ws3, r, ["案号", "案由", "审理法院", "相关主体", "开庭/发布日期", "时效分层"], hr_rows, [24, 22, 22, 32, 16, 16], wrap_cols={1, 2, 4}, center_cols={5, 6})
     ws3.cell(r, 1, "三、限制高消费明细").font = _SEC_FONT
     r += 1
     rs_rows = [[x.get("案号"), x.get("执行法院"), x.get("申请执行人"), x.get("被限制人"), x.get("发布日期")] for x in (model.get("restrictions") or [])]
     _write_table(ws3, r, ["案号", "执行法院", "申请执行人", "被限制人", "发布日期"], rs_rows, [24, 24, 28, 22, 18], wrap_cols={1, 3}, center_cols={5})
     ws3.freeze_panes = "A5"
+
+    # Sheet 3B: 风险时效双轨与执行明细
+    ws_dt = wb.create_sheet("风险时效双轨与执行明细")
+    r = _banner(
+        ws_dt,
+        6,
+        f"{model['subject_name']} · 风险时效双轨分层（当前存续/近12月 vs 历史已结）",
+        f"时间切分点：{dual.get('cutoff_date', '-')} ｜ 综合研判：{dual.get('verdict', '-')}",
+    )
+    ws_dt.cell(r, 1, "一、分维度时效双轨对照（当前存续/近12个月 vs 12个月前/已移出历史）").font = _SEC_FONT
+    r += 1
+    dims = dual.get("dimensions") or {}
+    sc_cnt = dual.get("summary_counts") or {}
+    dt_rows: List[List[Any]] = [
+        ["失信被执行人（当前存续）", sc_cnt.get("dishonest_active", 0), sc_cnt.get("dishonest_active", 0), 0, "当前存续红线", "-"],
+        ["限制高消费（当前/样本）", sc_cnt.get("restricted_active", 0), sc_cnt.get("restricted_current_12m", 0), sc_cnt.get("restricted_historical", 0), (dims.get("consumption_restrictions") or {}).get("latest_current") or "-", "-"],
+    ]
+    for d_lbl, d_key in (
+        ("被执行人", "enforcement"),
+        ("裁判文书（样本）", "judgments"),
+        ("开庭公告（样本）", "court_hearings"),
+        ("法院公告（样本）", "court_announcements"),
+        ("行政处罚", "penalties"),
+        ("经营异常", "anomalies"),
+        ("严重违法", "serious_violations"),
+        ("欠税公告", "tax_arrears"),
+        ("破产重整", "bankruptcy"),
+    ):
+        dinfo = dims.get(d_key)
+        if isinstance(dinfo, Mapping):
+            dt_rows.append([
+                d_lbl,
+                dinfo.get("total", 0),
+                dinfo.get("current", 0),
+                dinfo.get("historical", 0),
+                dinfo.get("latest_current") or "-",
+                dinfo.get("latest_historical") or "-",
+            ])
+    r = _write_table(
+        ws_dt,
+        r,
+        ["风险维度", "累计披露/总量", "当前存续/近12月", "历史(>12月)/已移出", "最新当前日期", "最新历史日期"],
+        dt_rows,
+        [24, 16, 18, 20, 18, 18],
+        center_cols={2, 3, 4, 5, 6},
+    )
+    ws_dt.cell(r, 1, "二、被执行人按时效分层明细（近12个月新增 vs 12个月前历史）").font = _SEC_FONT
+    r += 1
+    enf_rows = [
+        [_safe_excel(x.get("案号")), _safe_excel(x.get("立案日期")), _safe_excel(x.get("时效分层"))]
+        for x in (model.get("enforcements") or [])
+    ]
+    _write_table(ws_dt, r, ["执行案号", "立案日期", "时效分层"], enf_rows, [36, 20, 24], center_cols={2, 3}, severity_col=3)
+    ws_dt.freeze_panes = "A5"
 
     # Sheet 4: 合规风险与资产抵质押
     ws4 = wb.create_sheet("合规风险与资产抵质押")
@@ -329,7 +396,7 @@ def build_dd_workbook(payload: Mapping[str, Any], output_path: str | pathlib.Pat
     ws5.freeze_panes = "A5"
     _ = end_r
 
-    # Sheet 6: 跨维矛盾核销与关联方穿透（L4 关闭时彻底隐藏子公司传导与对手方关联子表）
+    # Sheet 6: 交易疑点与关联方核查（L4 关闭时彻底隐藏子公司传导与对手方关联子表）
     core = payload.get("core_analysis") or {}
     forensics = core.get("dd_forensics") or build_dd_forensics(
         model, report=payload, dry_run=bool((payload.get("data_source") or {}).get("dry_run"))
@@ -341,14 +408,14 @@ def build_dd_workbook(payload: Mapping[str, Any], output_path: str | pathlib.Pat
         else ds_enabled.get("deep_probe_enabled", True)
     )
     fkpis = forensics.get("summary_kpis") or {}
-    ws6 = wb.create_sheet("跨维矛盾核销与关联方穿透" if deep_on else "跨维矛盾与CP核销台账")
+    ws6 = wb.create_sheet("交易疑点与关联方核查" if deep_on else "交易疑点与交割先决条件")
     r = _banner(
         ws6,
         6,
-        f"{model['subject_name']} · 跨维矛盾核销（Red Flag / CP）" + ("与关联方深层穿透" if deep_on else ""),
+        f"{model['subject_name']} · 交易疑点与交割先决条件" + ("与关联方核查" if deep_on else ""),
         sanitize_scope_copy(forensics.get("methodology") or ""),
     )
-    ws6.cell(r, 1, "一、跨维矛盾与交割先决条件（CP）映射台账").font = _SEC_FONT
+    ws6.cell(r, 1, "一、交易疑点、核验材料与处置建议").font = _SEC_FONT
     r += 1
     c_rows = [
         [
@@ -361,23 +428,23 @@ def build_dd_workbook(payload: Mapping[str, Any], output_path: str | pathlib.Pat
         ]
         for c in (forensics.get("contradictions") or [])
     ]
-    r = _write_table(ws6, r, ["规则编号", "处置分级", "跨维冲突主题", "正向/在营表象维度", "冲突/异常曝光维度", "建议交易处置（Red Flag / CP / 监控）"], c_rows, [12, 18, 28, 28, 30, 42], wrap_cols={3, 4, 5, 6}, center_cols={1, 2}, severity_col=2)
+    r = _write_table(ws6, r, ["规则编号", "处置分级", "核查事项", "记录或判断依据", "待核实的记录或差异", "交易处置建议"], c_rows, [12, 18, 28, 28, 30, 42], wrap_cols={3, 4, 5, 6}, center_cols={1, 2}, severity_col=2)
 
     if deep_on:
-        ws6.cell(r, 1, f"二、重要子公司风险传导（已穿透 {fkpis.get('probed_subsidiaries', 0)} 家 / 预警 {fkpis.get('contagion_alerts', 0)} 家）").font = _SEC_FONT
+        ws6.cell(r, 1, f"二、重要子公司风险传导（按注册资本优先穿透 {fkpis.get('probed_subsidiaries', 0)} 家 / 活跃传导 {fkpis.get('contagion_alerts', 0)} 家 / P0高危 {fkpis.get('p0_subsidiaries', 0)} 家）").font = _SEC_FONT
         r += 1
         sub_rows = [
             [
                 _safe_excel(s.get("name")),
                 _safe_excel(s.get("ratio")),
-                _safe_excel(s.get("status")),
-                _safe_excel(s.get("risk_score")),
-                _safe_excel(s.get("severity")),
+                _safe_excel(s.get("capital", "-")),
+                _safe_excel(f"{s.get('risk_score', '-')} / {s.get('risk_level', '-')}"),
+                _safe_excel(s.get("contagion_tier") or s.get("severity")),
                 _safe_excel(s.get("risk_flags")),
             ]
             for s in (forensics.get("subsidiary_contagion") or [])
         ]
-        r = _write_table(ws6, r, ["子公司/被投主体", "持股比例", "工商状态", "风险评分", "传导关注级", "司法/执行暴露明细"], sub_rows, [32, 14, 14, 14, 16, 48], wrap_cols={1, 6}, center_cols={2, 3, 4, 5}, severity_col=5)
+        r = _write_table(ws6, r, ["核心子公司（按资本优先）", "持股比例", "认缴/注册资本", "模型评分/等级", "传导分层", "司法/执行时效暴露明细"], sub_rows, [32, 14, 18, 18, 16, 48], wrap_cols={1, 6}, center_cols={2, 3, 4, 5}, severity_col=5)
 
         ws6.cell(r, 1, f"三、标讯及上下游对手方隐性关联线索（命中 {fkpis.get('related_counterparties', 0)} 家）").font = _SEC_FONT
         r += 1

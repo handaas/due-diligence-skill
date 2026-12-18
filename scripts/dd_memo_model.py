@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Due-diligence Risk Memo & DDRL Checklist model for due-diligence-skill."""
+"""Due-diligence Risk Memo & DDRL Checklist model for due-diligence-skill (Dual-Track Current vs Historical)."""
 from __future__ import annotations
 
 import datetime as dt
 import re
 from typing import Any, Dict, List, Mapping, Optional
+
+from cross_analysis import format_source_ratio
+from dd_forensics import dry_run_dual_track, evaluate_dd_dual_gate
 
 
 def _s(v: Any, default: str = "-") -> str:
@@ -43,19 +46,6 @@ def _i(v: Any) -> Optional[int]:
     return int(m.group()) if m else None
 
 
-def _ratio_display(v: Any) -> str:
-    if v in (None, "", "-"):
-        return "-"
-    if isinstance(v, str):
-        t = v.strip()
-        return t if t else "-"
-    if isinstance(v, (int, float)):
-        if float(v) == 0:
-            return "0%"
-        return f"{v}%"
-    return str(v)
-
-
 def _lit_rows_from_core(core: Mapping[str, Any]) -> List[Dict[str, Any]]:
     raw_rows = core.get("dd_litigation") or []
     wanted = [
@@ -83,20 +73,22 @@ def _lit_rows_from_core(core: Mapping[str, Any]) -> List[Dict[str, Any]]:
             "field": field,
             "count": val_num,
             "count_display": _s(val_raw),
-            "note": _s(r.get("说明"), f"上游 {field} 独立口径（禁止跨类累加）"),
+            "note": _s(r.get("说明"), f"统计口径标识 {field}（严格独立计次，不跨类累加）"),
         })
     return out
 
 
 def _sample_demo_dossier(enterprise: str) -> Dict[str, Any]:
-    """Clearly labeled offline drill sample when dry-run has no cached reports_探迹/."""
+    """Clearly labeled offline drill sample when dry-run has no cached reports."""
     name = f"{enterprise or '示例目标科技有限公司'}【样例演练】"
+    dual = dry_run_dual_track()
+    gate = evaluate_dd_dual_gate(dual, upstream_score=92, upstream_level="低风险", subject_confirmed=False)
     lit_cats = [
         {"category": "法院公告", "field": "caTotal", "count": 2, "count_display": "2", "note": "样例演练：独立公告统计，不跨类合并"},
         {"category": "立案公告", "field": "caLianTotal", "count": 3, "count_display": "3", "note": "样例演练：独立立案统计"},
-        {"category": "开庭公告", "field": "caKaitingTotal", "count": 4, "count_display": "4", "note": "样例演练：含被告涉诉排期，需律所核案号进展"},
-        {"category": "裁判文书", "field": "jdTotal", "count": 3, "count_display": "3", "note": "样例演练：独立裁判文书统计"},
-        {"category": "被执行人", "field": "enforcementTotal", "count": 1, "count_display": "1", "note": "样例演练：触发尽调红旗，须核验清偿完结证明"},
+        {"category": "开庭公告", "field": "caKaitingTotal", "count": 4, "count_display": "4", "note": "样例演练：近12月 2 条 / 历史 2 条"},
+        {"category": "裁判文书", "field": "jdTotal", "count": 3, "count_display": "3", "note": "样例演练：均为12个月前历史记录"},
+        {"category": "被执行人", "field": "enforcementTotal", "count": 1, "count_display": "1", "note": "样例演练：近12月新增 1 条，列为定向 CP 核查"},
         {"category": "失信被执行人", "field": "edTotal", "count": 0, "count_display": "0", "note": "样例演练：真实为零"},
         {"category": "限制高消费", "field": "limitedTotal", "count": 0, "count_display": "0", "note": "样例演练：真实为零"},
     ]
@@ -108,11 +100,16 @@ def _sample_demo_dossier(enterprise: str) -> Dict[str, Any]:
         "confirm_reason": "离线样例演练（主体尚未实采核验）",
         "verdict_level": "样例演练 · 不构成尽调结论",
         "verdict_recommendation": "接入实时数据源并确认主体后核查",
-        "verdict_summary": "离线演练样例，仅用于预览尽调备忘录与 DDRL 核验清单交付结构。",
+        "verdict_summary": "离线演练样例，仅用于预览双轨时效尽调备忘录与 DDRL 核验清单交付结构。",
+        "upstream_score": 92,
+        "upstream_level": "低风险",
+        "risk_dual_track": dual,
+        "gate_decision": gate,
+        "score_reality_deviation": gate["score_reality_deviation"],
         "methodology_note": (
-            "1) 七类司法维度严格分列，绝不跨类合并为案件总数；"
-            "2) 本报告不生成未经验证的自定义综合分或'低风险'背书；"
-            "3) 股权及投资比例严格保留上游原始精度。"
+            "1) 风险严格区分当前存续/近12个月新增 vs 12个月前历史已结双轨；"
+            "2) 七类司法维度严格分列，绝不跨类合并为案件总数；"
+            "3) 股权及投资比例严格保留原始精度。"
         ),
         "identity": {
             "企业名称": name,
@@ -127,18 +124,18 @@ def _sample_demo_dossier(enterprise: str) -> Dict[str, Any]:
             "注册地址": "广东省广州市天河区（样例演练）",
         },
         "shareholders": [
-            {"股东名称": "张某某（样例）", "股东类型": "自然人", "持股比例": "55.00%", "认缴出资": "2750万元", "实缴出资": "2000万元", "认缴日期": "2028-05-18"},
-            {"股东名称": "星辰创投合伙企业（样例）", "股东类型": "有限合伙", "持股比例": "30.00%", "认缴出资": "1500万元", "实缴出资": "1200万元", "认缴日期": "2025-12-31"},
-            {"股东名称": "技术员工持股平台（样例）", "股东类型": "有限合伙", "持股比例": "15.00%", "认缴出资": "750万元", "实缴出资": "-", "认缴日期": "2030-12-31"},
+            {"股东名称": "张某某（样例）", "股东类型": "自然人", "持股比例": "55.00%", "认缴金额": "2750万元", "实缴金额": "2000万元", "认缴日期": "2028-05-18"},
+            {"股东名称": "星辰创投合伙企业（样例）", "股东类型": "有限合伙", "持股比例": "30.00%", "认缴金额": "1500万元", "实缴金额": "1200万元", "认缴日期": "2025-12-31"},
+            {"股东名称": "技术员工持股平台（样例）", "股东类型": "有限合伙", "持股比例": "15.00%", "认缴金额": "750万元", "实缴金额": "-", "认缴日期": "2030-12-31"},
         ],
         "investments": [
             {"被投资企业": "华南智能制造子公司（样例）", "注册资本": "1000万元", "持股比例": "100%", "经营状态": "存续", "成立日期": "2020-03-11"},
             {"被投资企业": "华东供应链科技公司（样例）", "注册资本": "500万元", "持股比例": "40.00%", "经营状态": "注销", "成立日期": "2019-07-09"},
         ],
         "red_flags": [
-            {"severity": "高优先级红旗", "dimension": "被执行人", "fact": "被执行人记录 1 条（样例）", "action": "要求标的方提供执行和解/结案证明及涉案账户解冻凭证"},
-            {"severity": "中优先级关注", "dimension": "开庭公告", "fact": "开庭公告 4 条（样例）", "action": "核查未决买卖合同/劳动争议案由及潜在或有负债"},
-            {"severity": "中优先级关注", "dimension": "行政处罚", "fact": "行政处罚 1 条（样例）", "action": "核对合规整改证明与主管部门无重大违法证明"},
+            {"severity": "中优先级关注", "dimension": "被执行人（近12月）", "fact": "近12月新增被执行 1 条（样例）", "action": "纳入定向交割先决条件（CP）要求提供执行和解或结案证明"},
+            {"severity": "中优先级关注", "dimension": "开庭公告（近12月）", "fact": "近12月开庭 2 条 / 历史 2 条（样例）", "action": "核查在审合同纠纷案由及潜在或有负债"},
+            {"severity": "历史背景参考", "dimension": "历史行政处罚", "fact": "12个月前历史行政处罚 1 条（已过窗口，样例）", "action": "常规核备整改归档文件，不作为当前一票否决项"},
             {"severity": "资本结构核查", "dimension": "资本实缴", "fact": "实缴率 64.0%，剩余 1800 万元未实缴（样例）", "action": "结合最新验资报告核实认缴期限（《新公司法》五年实缴约束）"},
         ],
         "litigation_categories": lit_cats,
@@ -153,12 +150,16 @@ def _sample_demo_dossier(enterprise: str) -> Dict[str, Any]:
             {"风险维度": "欠税公告", "记录数": 1},
             {"风险维度": "破产重整", "记录数": 0},
         ],
+        "enforcements": [
+            {"案号": "(2026)粤0106执881号（样例）", "立案日期": dt.date.today().isoformat(), "时效分层": "当前/近12月新增"},
+        ],
+        "announcements": [],
         "hearings": [
-            {"案号": "(2026)粤01民初1024号（样例）", "案由": "承揽合同纠纷", "法院": "广州市天河区人民法院", "相关主体": "原告：示例材料厂；被告：标的方", "开庭/发布日期": "2026-04-12", "公告类型": "开庭公告"},
+            {"案号": "(2026)粤01民初1024号（样例）", "案由": "承揽合同纠纷", "法院": "广州市天河区人民法院", "相关主体": "原告：示例材料厂；被告：标的方", "开庭/发布日期": "2026-04-12", "公告类型": "开庭公告", "时效分层": "当前/近12月"},
         ],
         "restrictions": [],
         "penalties": [
-            {"处罚类型": "市场监管处罚（样例）", "处罚内容": "广告用语不规范罚款 2 万元", "决定机关": "区市场监督管理局", "决定日期": "2025-08-19", "文号": "穗监处〔2025〕18号"},
+            {"处罚类型": "市场监管处罚（样例）", "处罚内容": "广告用语不规范罚款 2 万元", "决定机关": "区市场监督管理局", "决定日期": "2024-08-19", "文号": "穗监处〔2024〕18号", "时效分层": "历史(>12月)"},
         ],
         "anomalies": [],
         "mortgages": [
@@ -174,10 +175,10 @@ def _sample_demo_dossier(enterprise: str) -> Dict[str, Any]:
         "bankruptcy": [],
         "ddrl_items": [
             {"id": "DDRL-01", "domain": "主体身份与股权", "item": "营业执照、章程与最新版实缴验资报告", "clue": "注册资本 5000 万元，公开实缴 3200 万元", "priority": "P0 必备", "action": "核对最新工商内档与股东出资流水", "status": "待核验"},
-            {"id": "DDRL-02", "domain": "司法与执行", "item": "被执行人案件清偿及未决诉讼清单", "clue": "被执行人 1 条，开庭公告 4 条（禁止跨类合并）", "priority": "P0 红线", "action": "请律所调取立案卷宗及潜在赔偿敞口测算", "status": "待核验"},
+            {"id": "DDRL-02", "domain": "近12月司法与执行", "item": "近12个月新增被执行案件结案证明", "clue": "近12月被执行 1 条，失信 0 条，限高 0 条", "priority": "P1 定向CP", "action": "调取执行和解或结案凭证，确认无账户冻结", "status": "待核验"},
             {"id": "DDRL-03", "domain": "税务合规", "item": "欠税公告核查与完税证明", "clue": "样例提示增值税欠税 12.5 万元线索", "priority": "P0 红线", "action": "提供电子税务局最新《无欠税证明》及滞纳金缴清凭证", "status": "待核验"},
             {"id": "DDRL-04", "domain": "资产权利受限", "item": "动产抵押与知识产权出质合同及对应借款合同", "clue": "动产抵押 1 条、知识产权出质 1 条", "priority": "P1 重要", "action": "核查核心生产设备及专利是否存在质押违约与处置风险", "status": "待核验"},
-            {"id": "DDRL-05", "domain": "行政合规", "item": "行政处罚整改完成证明", "clue": "行政处罚 1 条", "priority": "P1 重要", "action": "取得处罚决定书、缴款回单与合规无重大违法证明", "status": "待核验"},
+            {"id": "DDRL-05", "domain": "历史合规核备", "item": "12个月前历史行政处罚整改归档", "clue": "历史行政处罚 1 条（近12月 0 条）", "priority": "P2 历史核备", "action": "取得历史缴款回单及整改完成底稿归档", "status": "待核验"},
             {"id": "DDRL-06", "domain": "关联方风险隔离", "item": "注销子公司清理与实控人对外担保排查", "clue": "对外投资 2 家（含 1 家注销）", "priority": "P1 重要", "action": "核实注销子公司税务/债务清零及资金往来余额", "status": "待核验"},
         ],
     }
@@ -188,6 +189,8 @@ def _collect_ddrl_items(
     subject_confirmed: bool,
     identity: Mapping[str, Any],
     lit_cats: List[Mapping[str, Any]],
+    dual_track: Mapping[str, Any],
+    gate_decision: Mapping[str, Any],
     penalties: List[Any],
     anomalies: List[Any],
     mortgages: List[Any],
@@ -213,6 +216,21 @@ def _collect_ddrl_items(
         })
         idx += 1
 
+    sc = dict((dual_track or {}).get("summary_counts") or {})
+    ed = int(sc.get("dishonest_active") or 0)
+    lim = int(sc.get("restricted_active") or 0)
+    enf_tot = int(sc.get("enforcement_total") or 0)
+    enf_cur = int(sc.get("enforcement_current") or 0)
+    enf_hist = int(sc.get("enforcement_historical") or 0)
+    pen_cur = int(sc.get("penalties_current") or 0)
+    pen_hist = int(sc.get("penalties_historical") or 0)
+    ano_act = int(sc.get("anomalies_active") or 0)
+    ano_hist = int(sc.get("anomalies_historical") or 0)
+    tax_cur = int(sc.get("tax_current") or 0)
+    bk_cur = int(sc.get("bankruptcy_current") or 0)
+    sv_act = int(sc.get("serious_active") or 0)
+    dev = (gate_decision or {}).get("score_reality_deviation") or {}
+
     if not subject_confirmed:
         add(
             "主体唯一性",
@@ -230,46 +248,83 @@ def _collect_ddrl_items(
             "对照《新公司法》出资期限要求，核对实缴银行回单及股东出资协议",
         )
 
-    lit_map = {r["category"]: r["count"] for r in lit_cats}
-    if any((lit_map.get(k) or 0) > 0 for k in ("被执行人", "失信被执行人", "限制高消费")):
+    if ed > 0 or lim > 0 or enf_cur >= 5:
         add(
-            "执行与信用红线",
-            "被执行人/失信/限高案件结案与资金冻结排查",
-            f"被执行人 {lit_map.get('被执行人') or 0} / 失信 {lit_map.get('失信被执行人') or 0} / 限高 {lit_map.get('限制高消费') or 0}",
+            "当前执行与信用红线",
+            "失信/限高撤销文件及近12个月高频被执行清偿排查",
+            f"当前失信 {ed} / 限高 {lim} / 近12月新增被执行 {enf_cur} 条（历史 {enf_hist} 条，累计 {enf_tot} 条）",
             "P0 红线",
-            "逐案调取执行通知书、和解协议、结案证明，并排查银行基本户/一般户冻结状态",
+            "逐案调取执行通知书、和解协议、结案证明，并排查银行基本户/一般户查封冻结状态",
         )
+    elif 1 <= enf_cur <= 4:
+        add(
+            "近12月新增执行核销",
+            "近12个月新增被执行案件和解或结案凭证",
+            f"近12月新增被执行 {enf_cur} 条（失信 0 / 限高 0；12个月前历史 {enf_hist} 条）",
+            "P1 定向CP",
+            "纳入交割先决条件（CP），要求标的方逐案出具履行完毕或和解撤执证明",
+        )
+    elif enf_hist > 0:
+        add(
+            "历史执行归档核备",
+            "12个月前历史被执行案件完结底稿归档",
+            f"近12月新增被执行 0 条；仅存12个月前历史记录 {enf_hist} 条（不构成当前阻断项）",
+            "P2 历史核备",
+            "由法务常规查验历史案件已结案或已履行完毕归档记录即可",
+        )
+
+    if dev.get("triggered"):
+        add(
+            "评分背离专项复核",
+            "上游高评分与近12个月底层执行/子公司暴露交叉核对",
+            _s(dev.get("headline")),
+            "P0 红线" if dev.get("severity") == "严重背离" else "P1 定向CP",
+            "不采信模型静态高分背书，独立测算母公司及并表问题子公司或有负债与连带担保敞口",
+        )
+
+    lit_map = {r["category"]: r["count"] for r in lit_cats}
     if any((lit_map.get(k) or 0) > 0 for k in ("开庭公告", "立案公告", "法院公告", "裁判文书")):
+        hr_cur = int(sc.get("hearings_current") or 0)
+        ca_cur = int(sc.get("announcements_current") or 0)
+        jd_cur = int(sc.get("judgments_current") or 0)
         add(
             "未决诉讼与或有负债",
-            "在审诉讼卷宗、诉请金额及历史生效判决履行情况",
-            f"法院公告 {lit_map.get('法院公告') or '-'} / 立案 {lit_map.get('立案公告') or '-'} / 开庭 {lit_map.get('开庭公告') or '-'} / 裁判 {lit_map.get('裁判文书') or '-'}",
-            "P0 核查",
-            "由外聘律所逐案出具合议进展与最大风险敞口测算，评估是否需交割先决条件/赔偿条款",
+            "近12个月在审诉讼卷宗、诉请金额及生效判决履行情况",
+            f"累计：法院公告 {lit_map.get('法院公告') or '-'} / 开庭 {lit_map.get('开庭公告') or '-'} / 裁判 {lit_map.get('裁判文书') or '-'}（近12月样本：开庭 {hr_cur} / 公告 {ca_cur} / 裁判 {jd_cur}）",
+            "P0 核查" if (hr_cur >= 20 or jd_cur >= 10) else "P1 重要",
+            "优先核查近12个月新增被告类诉讼进展与最大赔偿敞口，历史已结案件常规留档",
         )
-    if tax_arrears:
+    if tax_arrears or tax_cur > 0:
         add(
             "税务合规",
             "欠税公告清缴凭证及主管税务局无欠税证明",
-            f"探测到欠税公告线索 {len(tax_arrears)} 条",
-            "P0 红线",
+            f"探测到欠税公告 {len(tax_arrears)} 条（近12月新增 {tax_cur} 条）",
+            "P0 红线" if tax_cur > 0 else "P1 重要",
             "核对税款、滞纳金完税凭证，并在交割前取得税务局出具的清税/无欠税证明",
         )
-    if bankruptcy or serious:
+    if bankruptcy or serious or bk_cur > 0 or sv_act > 0:
         add(
             "破产重整与严重违法",
             "破产清算/重整进展或严重违法失信名录移除文件",
-            f"破产记录 {len(bankruptcy)} 条，严重违法 {len(serious)} 条",
+            f"破产记录 {len(bankruptcy)} 条（近12月 {bk_cur}），严重违法 {len(serious)} 条（在列 {sv_act}）",
             "P0 红线",
             "一票核验终止/重组条款，确认主体是否具备持续经营和签约合法资格",
         )
-    if penalties or anomalies:
+    if pen_cur > 0 or ano_act > 0:
         add(
-            "行政处罚与经营异常",
-            "行政处罚整改报告及经营异常移出证明",
-            f"行政处罚 {len(penalties)} 条，经营异常 {len(anomalies)} 条",
-            "P1 重要",
-            "取得处罚决定书、缴款回单及行业监管部门合规证明，排查重大违法认定",
+            "当前行政合规整改",
+            "近12个月行政处罚整改报告及在列经营异常移出证明",
+            f"近12月处罚 {pen_cur} 条（历史 {pen_hist}），在列异常 {ano_act} 条（已移出 {ano_hist}）",
+            "P1 定向CP",
+            "取得处罚决定书、缴款回单及主管部门合规与异常移出证明",
+        )
+    elif penalties or anomalies:
+        add(
+            "历史行政合规核备",
+            "历史已结行政处罚及已移出经营异常归档核查",
+            f"近12月无新增处罚及在列异常；历史处罚 {len(penalties)} 条、已移出异常 {len(anomalies)} 条",
+            "P2 历史核备",
+            "索取历史整改完结底稿归档，确认无重大持续影响",
         )
     if mortgages or ip_pledges:
         add(
@@ -281,12 +336,13 @@ def _collect_ddrl_items(
         )
     if investments:
         cancelled_cnt = sum(1 for r in investments if isinstance(r, Mapping) and "注销" in _s(r.get("经营状态")))
+        p0_sub = int(((gate_decision or {}).get("subsidiary_tiers") or {}).get("p0_high") or 0)
         add(
-            "关联方与对外投资",
-            "并表子公司及已注销/异常关联方债权债务隔离核查",
-            f"对外投资明细 {len(investments)} 家（其中注销线索 {cancelled_cnt} 家）",
-            "P1 重要",
-            "排查大额关联交易公允性、资金占用及对外担保或有责任",
+            "子公司风险传导与隔离",
+            "核心并表子公司司法穿透、对外担保及注销主体清理核查",
+            f"展示核心投资 {len(investments)} 家（注销线索 {cancelled_cnt} 家；穿透 P0 高危子公司 {p0_sub} 家）",
+            "P0 红线" if p0_sub > 0 else "P1 重要",
+            "重点核查高危子公司资金归集、母公司连带担保与交叉违约条款，必要时交割前剥离",
         )
     if len(items) < 4:
         add(
@@ -300,7 +356,7 @@ def _collect_ddrl_items(
 
 
 def build_dd_dossier_model(payload: Mapping[str, Any], *, dry_run: bool = False) -> Dict[str, Any]:
-    """Extract evidence-bound M&A / Investment Due-Diligence dossier & DDRL checklist."""
+    """Extract evidence-bound M&A / Investment Due-Diligence dossier & Dual-Track DDRL checklist."""
     subj = payload.get("subject") or {}
     core = payload.get("core_analysis") or {}
     verdict = payload.get("verdict") or {}
@@ -309,10 +365,10 @@ def build_dd_dossier_model(payload: Mapping[str, Any], *, dry_run: bool = False)
     has_live_rows = any(
         bool(core.get(k))
         for k in (
-            "dd_base", "dd_holders", "dd_invest", "dd_litigation",
-            "dd_hearings", "dd_restrictions", "dd_penalties", "dd_anomalies",
-            "dd_mortgages", "dd_serious_violations", "dd_ip_pledge",
-            "dd_tax_arrears", "dd_bankruptcy",
+            "dd_base", "dd_holders", "dd_invest", "dd_investments", "dd_litigation",
+            "dd_enforcements", "dd_hearings", "dd_announcements", "dd_restrictions",
+            "dd_penalties", "dd_anomalies", "dd_mortgages", "dd_serious_violations",
+            "dd_ip_pledge", "dd_tax_arrears", "dd_bankruptcy",
         )
     )
     if dry_run and not subject_confirmed and not has_live_rows:
@@ -322,13 +378,15 @@ def build_dd_dossier_model(payload: Mapping[str, Any], *, dry_run: bool = False)
     shareholders = [dict(r) for r in (core.get("dd_holders") or []) if isinstance(r, Mapping)]
     for sh in shareholders:
         if "持股比例" in sh:
-            sh["持股比例"] = _ratio_display(sh.get("持股比例"))
-    investments = [dict(r) for r in (core.get("dd_invest") or []) if isinstance(r, Mapping)]
+            sh["持股比例"] = format_source_ratio(sh.get("持股比例"))
+    investments = [dict(r) for r in (core.get("dd_investments") or core.get("dd_invest") or []) if isinstance(r, Mapping)]
     for iv in investments:
         if "持股比例" in iv:
-            iv["持股比例"] = _ratio_display(iv.get("持股比例"))
+            iv["持股比例"] = format_source_ratio(iv.get("持股比例"))
     lit_cats = _lit_rows_from_core(core)
     risk_dims = [dict(r) for r in (core.get("dd_risk_dims") or []) if isinstance(r, Mapping)]
+    enforcements = [dict(r) for r in (core.get("dd_enforcements") or []) if isinstance(r, Mapping)]
+    announcements = [dict(r) for r in (core.get("dd_announcements") or []) if isinstance(r, Mapping)]
     hearings = [dict(r) for r in (core.get("dd_hearings") or []) if isinstance(r, Mapping)]
     restrictions = [dict(r) for r in (core.get("dd_restrictions") or []) if isinstance(r, Mapping)]
     penalties = [dict(r) for r in (core.get("dd_penalties") or []) if isinstance(r, Mapping)]
@@ -339,9 +397,40 @@ def build_dd_dossier_model(payload: Mapping[str, Any], *, dry_run: bool = False)
     tax_arrears = [dict(r) for r in (core.get("dd_tax_arrears") or []) if isinstance(r, Mapping)]
     bankruptcy = [dict(r) for r in (core.get("dd_bankruptcy") or []) if isinstance(r, Mapping)]
 
+    # Extract upstream score & level from payload metrics
+    up_score: Optional[int] = None
+    up_level = ""
+    for m in (payload.get("metrics") or []):
+        if isinstance(m, Mapping) and m.get("label") == "上游风险评分":
+            up_score = _i(m.get("value"))
+            up_level = str(m.get("delta") or "")
+            break
+    if not up_level:
+        up_level = str((payload.get("data_source") or {}).get("upstream_risk_level") or "")
+    up_reasons = list((payload.get("data_source") or {}).get("upstream_risk_reasons") or [])
+
+    dual_track = payload.get("risk_dual_track") if isinstance(payload.get("risk_dual_track"), Mapping) else {}
+    forensics_existing = core.get("dd_forensics") if isinstance(core.get("dd_forensics"), Mapping) else {}
+    sub_contagion = list(forensics_existing.get("subsidiary_contagion") or [])
+    gate_decision = (
+        dict(forensics_existing["gate_decision"])
+        if isinstance(forensics_existing.get("gate_decision"), Mapping)
+        else evaluate_dd_dual_gate(
+            dual_track,
+            upstream_score=up_score,
+            upstream_level=up_level,
+            upstream_reasons=up_reasons,
+            subsidiary_contagion=sub_contagion,
+            subject_confirmed=subject_confirmed,
+        )
+    )
+    deviation = gate_decision.get("score_reality_deviation") or {}
+    sc = dict((dual_track or {}).get("summary_counts") or {})
+
     dim_counts = {str(r.get("风险维度") or ""): _i(r.get("记录数")) for r in risk_dims}
     lit_counts = {r["category"]: r["count"] for r in lit_cats}
 
+    # Build recency-aware Red Flags (Current/Recent-12m vs Historical!)
     red_flags: List[Dict[str, str]] = []
     if not subject_confirmed:
         red_flags.append({
@@ -350,21 +439,85 @@ def build_dd_dossier_model(payload: Mapping[str, Any], *, dry_run: bool = False)
             "fact": _s(subj.get("resolve_reason"), "企业名称与统一社会信用代码未同时确认"),
             "action": "停止归属风险及尽调判断，先通过工商全称/统一信用代码确认唯一标的",
         })
-    for label, key in (("失信被执行人", "失信被执行人"), ("限制高消费", "限制高消费"), ("被执行人", "被执行人")):
-        c = lit_counts.get(key)
-        if c and c > 0:
-            red_flags.append({
-                "severity": "高优先级红旗",
-                "dimension": label,
-                "fact": f"公开记录显示 {label} {c} 条",
-                "action": "强制纳入交割先决条件（CP）与专项赔偿条款核验范围",
-            })
+
+    if deviation.get("triggered"):
+        red_flags.append({
+            "severity": "重大风险" if deviation.get("severity") == "严重背离" else "中优先级关注",
+            "dimension": "评分-现实背离预警",
+            "fact": _s(deviation.get("headline")),
+            "action": "禁止以模型高分替代底层核查，须逐案核对近12个月执行及子公司涉诉敞口",
+        })
+
+    ed = int(sc.get("dishonest_active") if "dishonest_active" in sc else (lit_counts.get("失信被执行人") or 0))
+    lim = int(sc.get("restricted_active") if "restricted_active" in sc else (lit_counts.get("限制高消费") or 0))
+    enf_tot = int(sc.get("enforcement_total") if "enforcement_total" in sc else (lit_counts.get("被执行人") or 0))
+    enf_cur = int(sc.get("enforcement_current") if "enforcement_current" in sc else enf_tot)
+    enf_hist = int(sc.get("enforcement_historical") or 0)
+    enf_lat_cur = str(sc.get("enforcement_latest_current") or "")
+    enf_lat_hist = str(sc.get("enforcement_latest_historical") or "")
+
+    if ed > 0:
+        red_flags.append({
+            "severity": "重大风险",
+            "dimension": "当前失信被执行人",
+            "fact": f"当前存续失信被执行人 {ed} 条",
+            "action": "核实义务是否已全部履行、相关限制是否已撤销。在取得证明前，建议暂缓放款和交割",
+        })
+    if lim > 0:
+        red_flags.append({
+            "severity": "重大风险",
+            "dimension": "当前限制高消费",
+            "fact": f"当前限制高消费 {lim} 条",
+            "action": "核查法定代表人及公司限高撤销进度，纳入交割前置阻断条件",
+        })
+    if enf_cur >= 5:
+        red_flags.append({
+            "severity": "重大风险",
+            "dimension": "近12月新增被执行人",
+            "fact": f"近12个月新增被执行 {enf_cur} 条" + (f"（最新 {enf_lat_cur}）" if enf_lat_cur else "") + f"；12个月前历史 {enf_hist} 条（累计 {enf_tot} 条）",
+            "action": "存在高频持续执行压力，强制纳入交割先决条件（CP）与专项赔偿/托管账户条款",
+        })
+    elif 1 <= enf_cur <= 4:
+        red_flags.append({
+            "severity": "中优先级关注",
+            "dimension": "近12月新增被执行人",
+            "fact": f"近12个月新增被执行 {enf_cur} 条" + (f"（最新 {enf_lat_cur}）" if enf_lat_cur else "") + f"；历史已过窗口 {enf_hist} 条",
+            "action": "非系统性红线，纳入定向 CP 核销近12个月执行案履行/结案证明即可",
+        })
+    elif enf_hist > 0:
+        red_flags.append({
+            "severity": "历史背景参考",
+            "dimension": "历史被执行人（已过12月窗口）",
+            "fact": f"近12个月新增 0 条；仅存12个月前历史被执行 {enf_hist} 条" + (f"（历史最新 {enf_lat_hist}）" if enf_lat_hist else ""),
+            "action": "按常规流程核验并留存历史案件的结案材料",
+        })
+
+    sv_act = int(sc.get("serious_active") or 0)
+    bk_cur = int(sc.get("bankruptcy_current") or 0)
+    tax_cur = int(sc.get("tax_current") or 0)
+    pen_cur = int(sc.get("penalties_current") or 0)
+    pen_hist = int(sc.get("penalties_historical") or 0)
+    ano_act = int(sc.get("anomalies_active") or 0)
+    ano_hist = int(sc.get("anomalies_historical") or 0)
+
+    if sv_act > 0 or (not sc and len(serious) > 0):
+        red_flags.append({"severity": "重大风险", "dimension": "当前在列严重违法", "fact": f"当前在列严重违法 {sv_act or len(serious)} 条", "action": "核查移除进展与经营资格受限影响"})
+    if bk_cur > 0 or (not sc and len(bankruptcy) > 0):
+        red_flags.append({"severity": "重大风险", "dimension": "破产重整（近12月）", "fact": f"近12月破产重整记录 {bk_cur or len(bankruptcy)} 条", "action": "优先核验破产或重整裁定及债权申报状态"})
+    if tax_cur > 0 or (not sc and len(tax_arrears) > 0):
+        red_flags.append({"severity": "重大风险", "dimension": "欠税公告（近12月）", "fact": f"近12月欠税公告 {tax_cur or len(tax_arrears)} 条", "action": "交割前必须取得主管税务机关《无欠税证明》"})
+    elif len(tax_arrears) > 0:
+        red_flags.append({"severity": "历史背景参考", "dimension": "历史欠税公告", "fact": f"12个月前历史欠税公告 {len(tax_arrears)} 条（近12月 0 条）", "action": "核验历史税款滞纳金已清缴完税凭证"})
+    if pen_cur > 0:
+        red_flags.append({"severity": "中优先级关注", "dimension": "行政处罚（近12月）", "fact": f"近12月新增行政处罚 {pen_cur} 条（历史 {pen_hist} 条）", "action": "核验整改完结及无重大违法违规证明"})
+    elif pen_hist > 0 or (not sc and (dim_counts.get("行政处罚") or len(penalties)) > 0):
+        red_flags.append({"severity": "历史背景参考", "dimension": "历史行政处罚", "fact": f"12个月前历史行政处罚 {pen_hist or dim_counts.get('行政处罚') or len(penalties)} 条（近12月 0 条）", "action": "常规留存历史整改归档底稿"})
+    if ano_act > 0:
+        red_flags.append({"severity": "中优先级关注", "dimension": "当前在列经营异常", "fact": f"当前仍在列经营异常 {ano_act} 条（历史已移出 {ano_hist} 条）", "action": "要求交割前完成异常名录移出手续"})
+    elif ano_hist > 0:
+        red_flags.append({"severity": "历史背景参考", "dimension": "历史经营异常（已移出）", "fact": f"历史已移出经营异常 {ano_hist} 条（当前在列 0 条）", "action": "已移出不构成当前阻断，留档备查"})
+
     for label, rows, key in (
-        ("严重违法失信", serious, "严重违法"),
-        ("破产重整", bankruptcy, "破产重整"),
-        ("欠税公告", tax_arrears, "欠税公告"),
-        ("行政处罚", penalties, "行政处罚"),
-        ("经营异常", anomalies, "经营异常"),
         ("开庭公告", hearings, "开庭公告"),
         ("动产抵押", mortgages, "动产抵押"),
         ("知识产权出质", ip_pledges, "知识产权出质"),
@@ -372,18 +525,23 @@ def build_dd_dossier_model(payload: Mapping[str, Any], *, dry_run: bool = False)
         cnt = dim_counts.get(key)
         eff = cnt if cnt is not None else len(rows)
         if eff > 0:
-            sev = "高优先级红旗" if key in ("严重违法", "破产重整", "欠税公告") else "中优先级关注"
+            if key == "开庭公告" and sc:
+                fact_txt = f"累计开庭公告 {eff} 条（近12月/当年样本 {int(sc.get('hearings_current') or 0)} 条，历史样本 {int(sc.get('hearings_historical') or 0)} 条）"
+            else:
+                fact_txt = f"记录数 {eff} 条"
             red_flags.append({
-                "severity": sev,
+                "severity": "中优先级关注",
                 "dimension": label,
-                "fact": f"记录数 {eff} 条",
-                "action": f"核验{label}具体案号/文号详情、整改或清偿证明",
+                "fact": fact_txt,
+                "action": f"核验{label}具体案号/文号详情、主体角色及整改或解押证明",
             })
 
     ddrl_items = _collect_ddrl_items(
         subject_confirmed=subject_confirmed,
         identity=base,
         lit_cats=lit_cats,
+        dual_track=dual_track,
+        gate_decision=gate_decision,
         penalties=penalties,
         anomalies=anomalies,
         mortgages=mortgages,
@@ -397,16 +555,21 @@ def build_dd_dossier_model(payload: Mapping[str, Any], *, dry_run: bool = False)
     return {
         "is_demo_sample": False,
         "subject_name": canon,
-        "banner_note": f"尽调档案与核验台账生成时间：{dt.datetime.now().strftime('%Y-%m-%d %H:%M')}；仅整理公开事实与上游原始口径。",
+        "banner_note": f"尽调档案与核验台账生成时间：{dt.datetime.now().strftime('%Y-%m-%d %H:%M')}；严格执行当前存续/近12个月 vs 历史已结双轨分层。",
         "subject_confirmed": subject_confirmed,
         "confirm_reason": _s(subj.get("resolve_reason")),
-        "verdict_level": _s(verdict.get("level"), "事实观察（不评分）"),
-        "verdict_recommendation": _s(verdict.get("recommendation"), "逐项人工核验"),
-        "verdict_summary": _s(verdict.get("summary")),
+        "verdict_level": _s(gate_decision.get("gate_label") or verdict.get("level"), "事实观察"),
+        "verdict_recommendation": _s(gate_decision.get("recommendation") or verdict.get("recommendation"), "逐项人工核验"),
+        "verdict_summary": _s(gate_decision.get("summary") or verdict.get("summary")),
+        "upstream_score": up_score,
+        "upstream_level": up_level or "-",
+        "risk_dual_track": dict(dual_track) if isinstance(dual_track, Mapping) else {},
+        "gate_decision": gate_decision,
+        "score_reality_deviation": deviation,
         "methodology_note": (
-            "1) 法院公告/立案公告/开庭公告/裁判文书/被执行人/失信/限高严格分列，绝不累加为案件总数；"
-            "2) 绝不输出未经验证的自定义综合分或'低风险'背书；"
-            "3) 所有红线与欠税/破产线索须结合法律意见书与财务审计实证核验。"
+            "1) 风险按12个月切分点严格区分「当前存续/近12月新增」与「12个月前/已移出历史」，以案件日期和移出状态区分当前风险与历史背景；"
+            "2) 主动检验「上游模型高分 vs 底层近12个月执行及子公司传导」背离；"
+            "3) 法院公告/立案/开庭/裁判/被执行人/失信/限高七类严格分列，持股比例保留原始精度。"
         ),
         "identity": base or {"企业名称": canon, "状态": "未获取工商基础信息"},
         "shareholders": shareholders,
@@ -414,6 +577,8 @@ def build_dd_dossier_model(payload: Mapping[str, Any], *, dry_run: bool = False)
         "red_flags": red_flags,
         "litigation_categories": lit_cats,
         "risk_dims": risk_dims,
+        "enforcements": enforcements,
+        "announcements": announcements,
         "hearings": hearings,
         "restrictions": restrictions,
         "penalties": penalties,

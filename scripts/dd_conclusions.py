@@ -229,45 +229,79 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
     core = report.get("core_analysis") or {}
     f = core.get("dd_forensics") or {}
     dos = core.get("dd_dossier") or {}
+    dual = report.get("risk_dual_track") or dos.get("risk_dual_track") or {}
+    gate_dec = f.get("gate_decision") or dos.get("gate_decision") or {}
+    dev = f.get("score_reality_deviation") or gate_dec.get("score_reality_deviation") or {}
     gate = _pagination_gate(report)
     out: List[Dict[str, Any]] = []
+
+    # 0. Dual-Track Gate Decision & Score-Reality Deviation (Top Priority)
+    if gate_dec.get("gate_label"):
+        gc = str(gate_dec.get("gate_code") or "")
+        sev = "P0红线" if gc == "red" else ("高关注" if gc == "yellow" else "核心发现")
+        conf, cs = _detail_conf(0, gate, is_stats=True)
+        sc = dual.get("summary_counts") or {}
+        cur_txt = (
+            f"近12月新增被执行 {sc.get('enforcement_current', 0)} 条 / 失信 {sc.get('dishonest_active', 0)} 条 / 限高 {sc.get('restricted_active', 0)} 条；"
+            f"12个月前历史被执行 {sc.get('enforcement_historical', 0)} 条"
+            if sc else str(dual.get("verdict") or "双轨分层核查")
+        )
+        out.append(_mk(
+            sev, conf, cs, f"交易推进建议：{gate_dec.get('gate_label')}",
+            str(gate_dec.get("summary") or f"交易推进建议：{gate_dec.get('gate_label')}"),
+            f"时间切分点 {dual.get('cutoff_date', '-')}：{cur_txt}",
+            str(gate_dec.get("recommendation") or "逐项核对交割前核验清单"),
+        ))
+
+    if dev.get("triggered"):
+        sev = "P0红线" if dev.get("severity") == "严重背离" else "高关注"
+        conf, cs = _detail_conf(0, gate, is_stats=True)
+        out.append(_mk(
+            sev, conf, cs, f"评分-现实背离核验（{dev.get('severity', '背离')}）",
+            str(dev.get("headline") or "上游高评分与近12个月底层执行记录背离"),
+            str(dev.get("detail") or "以近12个月底层司法及子公司穿透记录为基准"),
+            "禁止以模型高分替代底层核验，逐案核实近12个月执行及并表子公司或有负债",
+        ))
 
     # 1. Cross-domain contradictions (Red Flag / CP)
     contras = list(f.get("contradictions") or [])
     for c in contras[:2]:
-        sev = "P0红线" if "红旗" in str(c.get("severity") or "") or "Red" in str(c.get("severity") or "") else "高关注"
+        sev = "P0红线" if any(tag in str(c.get("severity") or "") for tag in ("重大风险", "红旗", "Red")) else "高关注"
         conf, cs = _detail_conf(0, gate, is_stats=True)
         out.append(_mk(
-            sev, conf, cs, f"跨维矛盾核销({c.get('rule_id', 'DD')})",
-            f"{c.get('title')}：{c.get('dimension_a')} vs {c.get('dimension_b')}",
-            f"交易定级：{c.get('severity', '-')}",
-            str(c.get("disposition") or "纳入交割先决条件(CP)专项核验"),
+            sev, conf, cs, str(c.get("title") or "需复核的记录"),
+            f"{c.get('dimension_a')}；{c.get('dimension_b')}",
+            f"事项优先级：{c.get('severity', '-')}",
+            str(c.get("disposition") or "列入交割先决条件并核实"),
         ))
 
     # 2. High-priority Red Flags from DD dossier
-    rfs = [r for r in (dos.get("red_flags") or []) if "高" in str(r.get("severity") or "") or "P0" in str(r.get("severity") or "")]
+    rfs = [r for r in (dos.get("red_flags") or [])
+           if any(tag in str(r.get("severity") or "") for tag in ("重大风险", "高", "P0"))]
     if rfs:
         conf, cs = _detail_conf(0, gate, is_stats=True)
         facts = "；".join(f"{r.get('dimension')}({r.get('fact')})" for r in rfs[:4])
         out.append(_mk(
-            "P0红线", conf, cs, "多维尽调刚性红旗汇总",
-            f"共命中 {len(rfs)} 项高优先级尽调红旗：{facts}",
+            "P0红线", conf, cs, "重大风险事项（当前存续及近12个月）",
+            f"发现 {len(rfs)} 项需优先核查的重大风险：{facts}",
             f"DDRL 核验请求清单已自动生成 {len(dos.get('ddrl_items') or [])} 项交割前核验动作",
-            "启动律所/会计师专项红旗核销，在未取得完税、结案与解押证明前暂缓交割放款",
+            "请律师和会计师复核完税、结案及解除抵押证明。取得相关证明前建议暂缓放款和交割",
         ))
 
-    # 3. L4 subsidiary risk contagion
+    # 3. Subsidiary risk contagion (active P0/P1 only)
     subs = [s for s in (f.get("subsidiary_contagion") or []) if isinstance(s, Mapping) and s.get("has_contagion")]
     if subs:
         conf, cs = _detail_conf(len(subs), gate, is_l4=True)
+        p0_n = sum(1 for s in subs if str(s.get("contagion_tier") or "").startswith("P0"))
+        sev = "P0红线" if p0_n > 0 else "高关注"
         out.append(_mk(
-            "高关注", conf, cs, "控股/参股子公司风险传导",
-            f"穿透 {len(f.get('subsidiary_contagion') or [])} 家被投子公司，检出 {len(subs)} 家存在失信/限高/被执行传导（首家：{subs[0].get('name')}）",
+            sev, conf, cs, "核心子公司风险传导穿透",
+            f"按注册资本优先穿透 {len(f.get('subsidiary_contagion') or [])} 家子公司，检出 {len(subs)} 家存在当前/近12月活跃传导（P0 高危 {p0_n} 家；首家：{subs[0].get('name')}）",
             f"暴露明细：{subs[0].get('risk_flags', '-')}",
-            "将高危并表子公司纳入交割前剥离清单或要求原股东出具全额兜底赔偿承诺",
+            "将高危并表子公司纳入交割前剥离清单、连带担保排查或原股东全额兜底赔偿承诺",
         ))
 
-    # 4. L4 related-party counterparties
+    # 4. Related-party counterparties
     rcps = list(f.get("related_counterparties") or [])
     if rcps:
         conf, cs = _detail_conf(len(rcps), gate, is_l4=True)

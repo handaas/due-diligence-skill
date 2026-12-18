@@ -59,7 +59,7 @@ def _safe_filename(name: str) -> str:
 
 
 def generate_deliverables(payload: Dict[str, Any], out_dir: pathlib.Path) -> List[Dict[str, str]]:
-    """Produce Word Risk Memo (.docx), 5-Sheet DDRL Workbook (.xlsx) & Offline Archive (.html)."""
+    """Produce Word Risk Memo (.docx) with in-memory SVG chart rasterization (V3: Word + data.json only)."""
     out_dir.mkdir(parents=True, exist_ok=True)
     subject = payload.get("subject") or {}
     core = payload.setdefault("core_analysis", {})
@@ -69,16 +69,11 @@ def generate_deliverables(payload: Dict[str, Any], out_dir: pathlib.Path) -> Lis
         )
     safe_name = _safe_filename(str(subject.get("enterprise") or subject.get("match_raw") or "目标企业"))
     docx_path = out_dir / f"尽调风险备忘录与红旗报告_{safe_name}.docx"
-    xlsx_path = out_dir / f"尽调核查清单与DDRL台账_{safe_name}.xlsx"
-    archive_path = out_dir / f"尽调风险与证据核验档案_{safe_name}.html"
+    # Render archive HTML strictly in memory to extract pre-rendered ECharts SVGs for 2x Retina Word charts
     archive_html = render_dd_archive_html(payload)
-    archive_path.write_text(archive_html, encoding="utf-8")
     build_dd_docx(payload, docx_path, cockpit_html=archive_html)
-    build_dd_workbook(payload, xlsx_path)
     deliverables = [
         {"kind": "docx", "title": "尽调风险备忘录（DD Risk Memo）", "path": str(docx_path)},
-        {"kind": "xlsx", "title": "尽调核查清单与DDRL台账（5-Sheet Excel）", "path": str(xlsx_path)},
-        {"kind": "archive_html", "title": "尽调风险与证据核验交互档案（HTML）", "path": str(archive_path)},
     ]
     payload["deliverables"] = deliverables
     return deliverables
@@ -121,10 +116,12 @@ def _emit(payload: Dict[str, Any], args: argparse.Namespace) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Compose a due-diligence report.")
+    parser.add_argument("--report-focus", choices=["transaction", "debt"], default="transaction",
+                        help="单标的 Word 版式按交易尽调或债务与履约核验选用，不改变查询范围")
     parser.add_argument("--enterprise", required=True, help="企业全称或关键词（关键词自动模糊补全）")
     parser.add_argument("--keyword-type", default="name", help="主体类型：name/nameId/regNumber/socialCreditCode")
     parser.add_argument("--max-pages", type=int, default=None,
-                        help="每个分页明细接口最多请求的页数（正整数，默认 1 页）；每页均计费，先规划结论与数据维度再定预算")
+                        help="每项明细的严格页数上限（正整数）。省略时以 5 页为基础预算，按可取全范围补采")
     parser.add_argument("--dry-run", action="store_true", help="不调真实 MCP，读缓存报告做交叉分析")
     parser.add_argument("--probe-top", type=int, default=10, help="L4跨MCP深挖前N家子公司风险传导与上下游/标讯对手方关联（默认10）")
     parser.add_argument("--no-deep-probe", action="store_true", help="禁用L4子公司传导与标讯/渠道关联方穿透（仅做L3跨维悖论核验）")
@@ -139,7 +136,7 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.max_pages is not None and (args.max_pages < 1):
-        parser.error("--max-pages 必须为正整数（默认 1）")
+        parser.error("--max-pages 必须为正整数")
 
     # Default: direct multi-MCP mode (unless legacy flags explicitly request old engine)
     use_direct = not (args.no_direct_mcp or args.reports_dir or args.skills_dir)
@@ -152,6 +149,7 @@ def main() -> None:
             dry_run=args.dry_run,
             skills_root=str(SKILLS_ROOT),
             max_pages=args.max_pages,
+            report_focus=args.report_focus,
             deep_probe=not args.no_deep_probe,
             probe_top=max(0, args.probe_top),
         )

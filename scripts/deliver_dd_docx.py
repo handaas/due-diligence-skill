@@ -67,9 +67,9 @@ _TONE_STYLE: Dict[str, Tuple[str, str]] = {
 
 _HL_TOKEN_RE = re.compile(
     r"(?P<tag>【[^】]{1,42}】)"
-    r"|(?P<warn>交割先决条件\(CP\)|中优先级关注|中关注|需人工复核|审慎核查|公开性边界|统计口径分层|持续监控项)"
-    r"|(?P<risk>高优先级红旗|P0\s*主体阻断|Red Flag|失信被执行人?|限制高消费|破产重整|欠税公告|严重违法|高关注|高风险|阻断|异常背离)"
-    r"|(?P<up>高置信(?:（[^）]{1,18}）|\([^)]{1,18}\))?|已确认|已核查处理|未见高优先级|公开记录为\s*0|合规有效)"
+    r"|(?P<warn>补充核验后推进|交割先决条件\(CP\)|中优先级关注|中关注|需人工复核|审慎核查|公开性边界|统计口径分层|持续监控项|定向提示)"
+    r"|(?P<risk>暂缓交易|评分-现实严重背离|评分-现实背离|严重背离|重大风险|P0\s*主体阻断|P0\s*高危传导|Red Flag|失信被执行人?|限制高消费|破产重整|欠税公告|严重违法|高关注|高风险|阻断|异常背离)"
+    r"|(?P<up>可推进尽调|当前清洁|高置信(?:（[^）]{1,18}）|\([^)]{1,18}\))?|已确认|已核查处理|未见高优先级|公开记录为\s*0|合规有效)"
     r"|(?P<act>原件核验|现场核验|完税证明|专项赔偿|解押证明|剥离清单|独立审计|签署CP|补充核查)"
     r"|(?P<kw>「[^」]{1,42}」)"
     r"|(?P<num>(?:约\s*)?\d[\d,]*(?:\.\d+)?(?:\s*(?:亿元|万元|万|%|项|条|家|次|件|笔|个年度|天|个月|年))|P[012](?:/P[12])?|\b20\d{2}-\d{2}-\d{2}\b)"
@@ -112,6 +112,7 @@ def _clean_text(val: Any, default: str = "-") -> str:
         return default
     raw = _fmt_nested(val)
     txt = sanitize_scope_copy(raw)
+    txt = re.sub(r"\*\*([^*]+?)\*\*", r"\1", txt)
     txt = re.sub(r"\s+", " ", txt).strip()
     return txt or default
 
@@ -496,6 +497,10 @@ def _build_cover_bg_svg() -> str:
     )
 
 
+from chart_evidence import bind_chart_sources, launch_chart_browser
+
+
+@bind_chart_sources
 def _rasterize_svgs_to_png_bytes(items: Sequence[Tuple[str, str, int]]) -> Dict[str, bytes]:
     """Batch-render (key, svg_str, css_width_px) into 2x Retina PNG bytes in ONE Playwright pass."""
     if not items:
@@ -515,7 +520,7 @@ def _rasterize_svgs_to_png_bytes(items: Sequence[Tuple[str, str, int]]) -> Dict[
     doc_html = (
         "<!doctype html><html><head><meta charset='utf-8'><style>"
         "body{margin:0;padding:12px;background:#ffffff;"
-        "font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;}"
+        "font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC','Noto Sans SC','Source Han Sans SC','WenQuanYi Micro Hei',sans-serif;}"
         ".svg-wrap{margin-bottom:16px;}"
         ".svg-wrap svg{display:block;width:100%;height:auto;}"
         "</style></head><body>" + "".join(blocks) + "</body></html>"
@@ -527,10 +532,7 @@ def _rasterize_svgs_to_png_bytes(items: Sequence[Tuple[str, str, int]]) -> Dict[
 
     png_map: Dict[str, bytes] = {}
     with sync_playwright() as p:
-        try:
-            browser = p.chromium.launch(channel="chrome", headless=True)
-        except Exception:
-            browser = p.chromium.launch(headless=True)
+        browser = launch_chart_browser(p)
         try:
             ctx = browser.new_context(viewport={"width": 1080, "height": 1400}, device_scale_factor=2)
             page = ctx.new_page()
@@ -678,7 +680,7 @@ def _add_cover_page(
     p_sub = doc.add_paragraph()
     p_sub.paragraph_format.space_before = Pt(0)
     p_sub.paragraph_format.space_after = Pt(14)
-    _style_run(p_sub.add_run("尽调风险备忘录、红旗核查与 DDRL 核验清单"), size=15.5, bold=True, color="D6E7FA")
+    _style_run(p_sub.add_run("尽调风险备忘录与交易核验清单"), size=15.5, bold=True, color="D6E7FA")
 
     pillars = ["工商身份与股权结构", "七类司法独立统计", "DDRL 现场核验底稿"]
     if deep_on:
@@ -758,6 +760,28 @@ def _add_cover_page(
     )
 
 
+def _add_data_insights_block(doc: docx.Document, payload: Optional[Mapping[str, Any]]) -> bool:
+    """Render unified executive-grade 2-tier 「数据洞察」 cards."""
+    if not isinstance(payload, Mapping):
+        return False
+    try:
+        from data_insights_engine import build_data_insights, tokenize_insight_sentence
+        from report_layout_flow import render_docx_data_insights_section
+    except Exception:
+        return False
+    items = build_data_insights(payload)
+    if not items:
+        return False
+    created = render_docx_data_insights_section(
+        doc,
+        items,
+        tokenizer=tokenize_insight_sentence,
+        compact=True,
+        heading_space_before_pt=5.0,
+    )
+    return bool(created)
+
+
 def _add_executive_summary_page(
     doc: docx.Document,
     *,
@@ -766,12 +790,14 @@ def _add_executive_summary_page(
     exec_cards: Sequence[Mapping[str, str]],
     toc_titles: Sequence[str],
     verdict_level: str,
+    payload: Optional[Mapping[str, Any]] = None,
+    verdict_callout: Optional[Tuple[str, Sequence[str], str, str]] = None,
 ) -> None:
-    """Render Page 2 Executive Summary: 4-KPI Strip + 2x2 Verdict Cards + Chapter Directory."""
+    """Render Page 2 Executive Summary: 4-KPI Strip + Verdict Banner + One-Sentence Data Insights + Chapter Directory."""
     _add_section_heading(
         doc,
-        "执行摘要与报告导览",
-        "提炼尽调量化基线、核心红旗与交割先决研判结论及全报告章节导览，便于投委会快速把握风险全貌。",
+        "报告总览与导览",
+        "提炼尽调量化基线、一句式数据洞察与全报告章节导览，便于投委会快速把握风险全貌。",
     )
 
     ktbl = doc.add_table(rows=1, cols=4)
@@ -800,67 +826,33 @@ def _add_executive_summary_page(
 
     sp2 = doc.add_paragraph()
     sp2.paragraph_format.space_before = Pt(0)
-    sp2.paragraph_format.space_after = Pt(6)
+    sp2.paragraph_format.space_after = Pt(5)
 
-    p_hdr = doc.add_paragraph()
-    p_hdr.paragraph_format.space_before = Pt(2)
-    p_hdr.paragraph_format.space_after = Pt(5)
-    p_hdr.paragraph_format.keep_with_next = True
-    _style_run(p_hdr.add_run("核心尽调研判摘要"), size=10.8, bold=True, color=_NAVY)
+    if verdict_callout:
+        vc_title, vc_lines, vc_bg, vc_bdr = verdict_callout
+        _add_callout(doc, vc_title, vc_lines, bg_hex=vc_bg, border_hex=vc_bdr)
 
-    cards_list = list(exec_cards or [])[:4]
-    if cards_list:
-        n_rows = (len(cards_list) + 1) // 2
-        ctbl = doc.add_table(rows=n_rows, cols=2)
-        ctbl.alignment = WD_TABLE_ALIGNMENT.CENTER
-        ctbl.autofit = False
-        _set_box_borders(ctbl, border_color="CBD5E1", sz=6)
-        for idx, card in enumerate(cards_list):
-            r_i, c_i = divmod(idx, 2)
-            row = ctbl.rows[r_i]
-            row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
-            cell = row.cells[c_i]
-            cell.width = Cm(8.7)
-            tone = str(card.get("tone") or "navy")
-            accent_hex, _ = _TONE_STYLE.get(tone, (_NAVY, _LIGHT_BG))
-            _set_cell_borders(
-                cell,
-                top=(accent_hex, 12),
-                left=("CBD5E1", 4),
-                right=("CBD5E1", 4),
-                bottom=("CBD5E1", 4),
-            )
-            _set_shading(cell, "FFFFFF")
-            _set_margins(cell, top=80, bottom=80, left=100, right=96)
-            ptag = cell.paragraphs[0]
-            ptag.paragraph_format.space_before = Pt(0)
-            ptag.paragraph_format.space_after = Pt(3)
-            _style_run(ptag.add_run(f"【{_clean_text(card.get('tag'), '核心研判')}】 "), size=8.4, bold=True, color=accent_hex)
-            _style_run(ptag.add_run(_clean_text(card.get("title"), "-")), size=9.0, bold=True, color=_INK)
-            body_txt = _clean_text(card.get("body"), "-")
-            if len(body_txt) > 210:
-                body_txt = body_txt[:209].rstrip("，、；") + "…"
-            pbody = cell.add_paragraph()
-            pbody.paragraph_format.space_before = Pt(0)
-            pbody.paragraph_format.space_after = Pt(0)
-            _add_highlighted_runs(pbody, body_txt, base_size=8.3, base_color=_SLATE)
-        if len(cards_list) % 2 == 1:
-            empty_c = ctbl.rows[n_rows - 1].cells[1]
-            empty_c.width = Cm(8.7)
-            _set_shading(empty_c, _PANEL_BG)
-            empty_c.paragraphs[0].paragraph_format.space_after = Pt(0)
+    _add_data_insights_block(doc, payload)
 
     sp3 = doc.add_paragraph()
     sp3.paragraph_format.space_before = Pt(0)
-    sp3.paragraph_format.space_after = Pt(8)
+    sp3.paragraph_format.space_after = Pt(6)
 
     p_toc = doc.add_paragraph()
     p_toc.paragraph_format.space_before = Pt(2)
     p_toc.paragraph_format.space_after = Pt(5)
     p_toc.paragraph_format.keep_with_next = True
-    _style_run(p_toc.add_run("报告章节目录"), size=10.8, bold=True, color=_NAVY)
+    _style_run(p_toc.add_run("报告章节目录"), size=10.5, bold=True, color=_NAVY)
 
-    labeled_toc = [f"{_CN_NUMS[i]}、{t}" for i, t in enumerate(toc_titles[:10])]
+    labeled_toc: List[str] = []
+    chap_i = 0
+    for t in toc_titles[:12]:
+        if str(t).startswith("附录"):
+            labeled_toc.append(str(t))
+        else:
+            lbl_num = _CN_NUMS[chap_i] if chap_i < len(_CN_NUMS) else str(chap_i + 1)
+            labeled_toc.append(f"{lbl_num}、{t}")
+            chap_i += 1
     half = (len(labeled_toc) + 1) // 2
     toc_tbl = doc.add_table(rows=half, cols=2)
     toc_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -947,26 +939,32 @@ def build_dd_docx(
     exec_cards = _extract_exec_cards(payload)
 
     red_flags = list(model.get("red_flags") or [])
-    high_rf_n = sum(1 for r in red_flags if "高" in str(r.get("severity") or "") or "P0" in str(r.get("severity") or "") or "阻断" in str(r.get("severity") or ""))
+    high_rf_n = sum(1 for r in red_flags
+                    if any(tag in str(r.get("severity") or "") for tag in ("重大风险", "高", "P0", "阻断")))
     ddrl_items = list(model.get("ddrl_items") or [])
     qr = ds.get("quality_report") or {}
+    dual = payload.get("risk_dual_track") or model.get("risk_dual_track") or {}
+    sc_cnt = dict((dual or {}).get("summary_counts") or {})
+    gate = forensics.get("gate_decision") or model.get("gate_decision") or {}
+    deviation = forensics.get("score_reality_deviation") or gate.get("score_reality_deviation") or {}
 
     kpi_tiles = [
-        ("高优红旗 / 总线索", f"{high_rf_n} / {len(red_flags)} 项", "区分红线阻断与中优关注"),
-        ("跨维矛盾核销", f"{fk.get('contradiction_count', 0)} 项", f"红旗 {fk.get('red_flags', 0)} · CP {fk.get('cp_conditions', 0)}"),
-        ("子公司穿透预警", f"{fk.get('contagion_alerts', 0)} / {fk.get('probed_subsidiaries', 0)} 家" if deep_on else "未开启穿透", f"关联对手方 {fk.get('related_counterparties', 0)} 家" if deep_on else "仅主体维度核查"),
-        ("DDRL 核验项 / 覆盖", f"{len(ddrl_items)} 项 / {qr.get('coverage_pct', '-')}%", f"有效章节 {qr.get('populated_sections', '-')}/{qr.get('total_sections', '-')}"),
+        ("交易推进建议", _clean_text(gate.get("gate_label") or verdict_level, "-"), f"切分点 {dual.get('cutoff_date', '-')}"),
+        ("近12月/历史被执行", f"{int(sc_cnt.get('enforcement_current') or 0)} / {int(sc_cnt.get('enforcement_historical') or 0)} 条", f"失信 {int(sc_cnt.get('dishonest_active') or 0)} · 限高 {int(sc_cnt.get('restricted_active') or 0)}"),
+        ("子公司活跃传导", f"{fk.get('contagion_alerts', 0)} / {fk.get('probed_subsidiaries', 0)} 家" if deep_on else "未开启穿透", f"P0高危 {fk.get('p0_subsidiaries', 0)} 家 · 关联对手 {fk.get('related_counterparties', 0)} 家" if deep_on else "仅主体维度核查"),
+        ("重大风险 / 待核验事项", f"{high_rf_n} 项 / {len(ddrl_items)} 项", f"维度覆盖 {qr.get('coverage_pct', '-')}%（{qr.get('populated_sections', '-')}/{qr.get('total_sections', '-')}）"),
     ]
 
     toc_titles = [
-        "口径与边界及数据问题处理",
-        "红旗风险提示与核心核查发现",
+        "风险时效分层（近12月 vs 历史）与评分背离核查",
+        "重点风险与核查发现",
         "标的工商身份确认与股权投资结构",
         "七类司法诉讼维度独立统计",
         "行政合规、欠税破产及资产抵质押线索",
         "尽调资料清单（DDRL）与交割先决条件",
-        "跨维矛盾核销与关联方深度穿透" if deep_on else "跨维矛盾核销（Red Flag / CP）",
-        "指标口径与专业术语注释",
+        "交易疑点核实与关联方调查" if deep_on else "交易疑点与交割先决条件",
+        "附录一：口径与边界",
+        "附录二：指标口径与专业术语注释",
     ]
 
     doc = docx.Document()
@@ -1016,8 +1014,11 @@ def build_dd_docx(
 
     ftr_p = sec_body.footer.paragraphs[0]
     ftr_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    _style_run(ftr_p.add_run(f"企业尽职调查与红旗核查专报 ｜ {subject_name} ｜ 生成日期：{gen_date}"), size=7.8, color=_MUTED)
+    _style_run(ftr_p.add_run(f"企业尽职调查与风险核查报告 ｜ {subject_name} ｜ 生成日期：{gen_date}"), size=7.8, color=_MUTED)
 
+    has_high_red = high_rf_n > 0
+    box_bg = _RED_BG if has_high_red else (_AMBER_BG if not model.get("subject_confirmed") else _LIGHT_BG)
+    box_border = "DC2626" if has_high_red else ("D97706" if not model.get("subject_confirmed") else _NAVY)
     _add_executive_summary_page(
         doc,
         subject_name=subject_name,
@@ -1025,6 +1026,16 @@ def build_dd_docx(
         exec_cards=exec_cards,
         toc_titles=toc_titles,
         verdict_level=verdict_level,
+        payload=payload,
+        verdict_callout=(
+            f"核查定性：{verdict_level}  ｜  建议动作：{_clean_text(model.get('verdict_recommendation'), '-')}",
+            [
+                _clean_text(model.get("verdict_summary"), ""),
+                f"边界与纪律：{_clean_text(model.get('methodology_note'), '-')}",
+            ],
+            box_bg,
+            box_border,
+        ),
     )
 
     sec_idx = 0
@@ -1046,41 +1057,67 @@ def build_dd_docx(
         fig_idx += 1
         _add_figure_block(doc, f"图 {fig_idx}：{t}", png_by_key[k], width_cm=16.2, caption_note=caption_note)
 
-    # Section 1: 口径与边界及数据问题发现以及处理方式
-    _sec("口径与边界及数据问题处理", "界定本次尽调核查的数据范围、公开参考依据、边界约束以及数据核查清洗处理记录。")
-    has_high_red = high_rf_n > 0
-    box_bg = _RED_BG if has_high_red else (_AMBER_BG if not model.get("subject_confirmed") else _LIGHT_BG)
-    box_border = "DC2626" if has_high_red else ("D97706" if not model.get("subject_confirmed") else _NAVY)
-    _add_callout(
-        doc,
-        f"核查定性：{verdict_level}  ｜  建议动作：{_clean_text(model.get('verdict_recommendation'), '-')}",
-        [
-            _clean_text(model.get("verdict_summary"), ""),
-            f"边界与纪律：{_clean_text(model.get('methodology_note'), '-')}",
-        ],
-        bg_hex=box_bg,
-        border_hex=box_border,
+    # Section 1: 风险时效分层（当前存续/近12个月 vs 历史已结）与评分背离核查
+    _sec(
+        "风险时效分层（近12个月 vs 历史已结）与评分背离核查",
+        f"时间切分点：{dual.get('cutoff_date', '-')}；严格区分当前存续/近12个月新增实质风险与12个月前已结历史背景，并主动检验评分-现实背离。",
     )
+    if deviation.get("triggered"):
+        is_sev_dev = deviation.get("severity") == "严重背离"
+        _add_callout(
+            doc,
+            f"【评分-现实{deviation.get('severity', '背离')}预警】{_clean_text(deviation.get('headline'), '-')}",
+            [_clean_text(deviation.get("detail"), "-")],
+            bg_hex=_RED_BG if is_sev_dev else _AMBER_BG,
+            border_hex="DC2626" if is_sev_dev else "D97706",
+        )
+    _embed_chart(
+        _find_chart(["时效双轨", "近12个月"]),
+        f"说明：红色代表当前存续或近12个月（{dual.get('cutoff_date', '-')} 起）新增风险；灰蓝代表12个月前历史或已移出背景记录。",
+    )
+    dims_map = dual.get("dimensions") or {}
+    dual_tbl_rows: List[List[Any]] = [
+        ["失信被执行人（当前存续）", sc_cnt.get("dishonest_active", 0), sc_cnt.get("dishonest_active", 0), 0, "当前存续红线"],
+        ["限制高消费（当前/样本）", sc_cnt.get("restricted_active", 0), sc_cnt.get("restricted_current_12m", 0), sc_cnt.get("restricted_historical", 0), (dims_map.get("consumption_restrictions") or {}).get("latest_current") or "-"],
+    ]
+    for d_lbl, d_key in (
+        ("被执行人", "enforcement"),
+        ("裁判文书（样本）", "judgments"),
+        ("开庭公告（样本）", "court_hearings"),
+        ("法院公告（样本）", "court_announcements"),
+        ("行政处罚", "penalties"),
+        ("经营异常", "anomalies"),
+        ("严重违法", "serious_violations"),
+        ("欠税公告", "tax_arrears"),
+        ("破产重整", "bankruptcy"),
+    ):
+        dinfo = dims_map.get(d_key)
+        if isinstance(dinfo, Mapping):
+            lat_txt = f"当前:{dinfo.get('latest_current') or '-'} / 历史:{dinfo.get('latest_historical') or '-'}"
+            dual_tbl_rows.append([d_lbl, dinfo.get("total", 0), dinfo.get("current", 0), dinfo.get("historical", 0), lat_txt])
     _add_styled_table(
         doc,
-        ["口径与边界维度", "说明"],
-        [
-            ["数据范围", caliber_obj.get("data_scope", "-")],
-            ["参考依据", caliber_obj.get("reference_basis", "-")],
-            ["需要注意的点", caliber_obj.get("attention_text", "-")],
-        ],
-        [3.4, 14.0],
-        highlight_cols={1},
+        ["风险维度", "累计总量", "当前存续/近12月", "历史(>12月)/已移出", "最新日期分布"],
+        dual_tbl_rows,
+        [3.8, 2.2, 3.0, 3.2, 5.2],
+        highlight_cols={2, 4},
     )
-    _add_sub_heading(doc, "数据问题发现以及处理方式")
-    hyg_rows = [
-        [it.get("问题类型", "数据核查"), it.get("发现情况", "-"), it.get("处理方式", "-")]
-        for it in (hyg_obj.get("findings") or [])
+    enf_sample_rows = [
+        [r.get("案号"), r.get("立案日期"), r.get("时效分层")]
+        for r in (model.get("enforcements") or [])[:15]
     ]
-    _add_styled_table(doc, ["核查项", "发现情况", "处理方式"], hyg_rows, [3.2, 7.1, 7.1], highlight_cols={1, 2})
+    if enf_sample_rows:
+        _add_sub_heading(doc, f"被执行人按时效分层抽样明细（展示前 {len(enf_sample_rows)} 条）")
+        _add_styled_table(
+            doc,
+            ["执行案号", "立案日期", "时效分层"],
+            enf_sample_rows,
+            [8.8, 3.8, 4.8],
+            highlight_cols={2},
+        )
 
-    # Section 2: 红旗风险提示与核心核查发现
-    _sec("红旗风险提示与核心核查发现", "区分红线阻断项与中优先级关注项；公开无红线不等于可免除司法及实地核验。")
+    # Section 3: 重点风险与核查发现
+    _sec("重点风险与核查发现", "分列当前重大风险、需进一步核验的事项和历史背景。对涉及交割的重点事项，应查验司法文书及原件。")
     rf_rows = [[r.get("severity"), r.get("dimension"), r.get("fact"), r.get("action")] for r in red_flags]
     _add_styled_table(
         doc,
@@ -1088,7 +1125,7 @@ def build_dd_docx(
         rf_rows,
         [2.6, 2.8, 5.2, 6.8],
         highlight_cols={0, 2, 3},
-        empty_note="当前维度未命中高优先级公开红旗线索，仍须完成下方 DDRL 核验清单。",
+        empty_note="在已核查的公开记录中未发现重大风险线索。交割前仍需逐项核验本报告所列事项。",
     )
 
     # Section 3: 标的工商身份确认与股权投资结构
@@ -1101,6 +1138,16 @@ def build_dd_docx(
         k2, v2 = id_items[i + 1] if i + 1 < len(id_items) else ("", "")
         kv_rows.append([k1, v1, k2, v2])
     _add_styled_table(doc, ["工商字段", "内容", "工商字段", "内容"], kv_rows, [3.2, 5.5, 3.2, 5.5], highlight_cols={1, 3})
+
+    operation_notes = {"融资轮次": "该标的历次已披露的融资事件轮次", "上榜记录": "该标的被公开榜单收录的次数"}
+    operation_rows = [
+        [m["label"], m.get("value"), operation_notes[m["label"]]]
+        for m in (payload.get("metrics") or [])
+        if m.get("label") in operation_notes
+    ]
+    if operation_rows:
+        _add_sub_heading(doc, "标的融资与榜单记录")
+        _add_styled_table(doc, ["指标", "数量", "统计范围"], operation_rows, [4.4, 2.4, 10.6], highlight_cols={1})
 
     _embed_chart(_find_chart(["股东", "持股"]), "说明：图表仅用于结构比例直观展示，精确持股比例以登记表原始精度为准。")
 
@@ -1141,12 +1188,48 @@ def build_dd_docx(
     ]
     _add_styled_table(doc, ["司法分类", "统计口径标识", "统计数值", "口径说明"], lit_rows, [3.2, 3.2, 2.4, 8.6], highlight_cols={2})
 
-    hearing_rows = [
-        [r.get("案号"), r.get("案由"), r.get("法院"), r.get("相关主体"), r.get("开庭/发布日期")]
-        for r in (model.get("hearings") or [])[:12]
-    ]
+    raw_hearings = [r for r in (model.get("hearings") or []) if isinstance(r, Mapping)]
+    dedup_hearings: Dict[Tuple[str, ...], Dict[str, Any]] = {}
+    hearing_order: List[Tuple[str, ...]] = []
+    for r in raw_hearings:
+        c_no = _clean_text(r.get("案号"))
+        cause = _clean_text(r.get("案由"))
+        court = _clean_text(r.get("法院"))
+        parties_s = _clean_text(r.get("相关主体"))
+        hdate = _clean_text(r.get("开庭/发布日期"))
+        key = (c_no, hdate, cause, court) if c_no != "-" else (c_no, hdate, cause, court, parties_s)
+        party_list = [p.strip() for p in re.split(r"[、,，;；]+", parties_s) if p.strip() and p.strip() != "-"]
+        if key not in dedup_hearings:
+            hearing_order.append(key)
+            dedup_hearings[key] = {
+                "case_no": c_no,
+                "cause": cause,
+                "court": court,
+                "parties": list(dict.fromkeys(party_list)),
+                "date": hdate,
+                "count": 1,
+            }
+        else:
+            entry = dedup_hearings[key]
+            entry["count"] += 1
+            for p_item in party_list:
+                if p_item not in entry["parties"]:
+                    entry["parties"].append(p_item)
+    hearing_rows: List[List[str]] = []
+    seen_hr_tup = set()
+    for key in hearing_order:
+        ent = dedup_hearings[key]
+        parties_merged = "、".join(ent["parties"]) if ent["parties"] else "-"
+        row_h = [ent["case_no"], ent["cause"], ent["court"], parties_merged, ent["date"]]
+        tup_h = tuple(row_h)
+        if tup_h in seen_hr_tup:
+            continue
+        seen_hr_tup.add(tup_h)
+        hearing_rows.append(row_h)
+        if len(hearing_rows) >= 12:
+            break
     if hearing_rows:
-        _add_sub_heading(doc, f"近期开庭公告抽样（展示前 {len(hearing_rows)} 条）")
+        _add_sub_heading(doc, f"近期开庭公告抽样（去重后展示前 {len(hearing_rows)} 条）")
         _add_styled_table(
             doc,
             ["开庭案号", "案由", "法院", "相关主体", "开庭日期"],
@@ -1206,7 +1289,7 @@ def build_dd_docx(
 
     # Section 7: 跨维矛盾核销与关联方穿透
     _sec(
-        "跨维矛盾核销（Red Flag / CP）与关联方深度穿透" if deep_on else "跨维矛盾核销（Red Flag / CP）",
+        "交易疑点核实与关联方调查" if deep_on else "交易疑点与交割先决条件",
         _clean_text(forensics.get("methodology"), "基于多源工商、司法、标讯与渠道交叉比对事实，供投委会与律所前置核查。"),
     )
     f_rows = [
@@ -1223,17 +1306,24 @@ def build_dd_docx(
     )
     if deep_on:
         sub_rows = [
-            [s.get("name"), s.get("ratio"), s.get("risk_score"), s.get("severity"), s.get("risk_flags")]
+            [
+                s.get("name"),
+                s.get("ratio"),
+                s.get("capital", "-"),
+                f"{s.get('risk_score', '-')} / {s.get('risk_level', '-')}",
+                s.get("contagion_tier") or s.get("severity"),
+                s.get("risk_flags"),
+            ]
             for s in (forensics.get("subsidiary_contagion") or [])
         ]
         if sub_rows:
-            _add_sub_heading(doc, f"重要子公司风险传导核查（已穿透 {fk.get('probed_subsidiaries', len(sub_rows))} 家）")
+            _add_sub_heading(doc, f"核心子公司风险传导核查（按注册资本优先穿透 {fk.get('probed_subsidiaries', len(sub_rows))} 家 · P0高危 {fk.get('p0_subsidiaries', 0)} 家）")
             _add_styled_table(
                 doc,
-                ["被投子公司（风险穿透）", "持股", "风险分", "关注级", "司法/执行暴露明细"],
+                ["核心被投子公司", "持股", "注册/认缴资本", "评分/等级", "传导分层", "司法/执行时效暴露明细"],
                 sub_rows,
-                [5.2, 1.8, 1.8, 2.2, 6.4],
-                highlight_cols={3, 4},
+                [4.2, 1.5, 2.3, 2.1, 2.1, 5.2],
+                highlight_cols={4, 5},
             )
         rc_rows = [
             [r.get("counterparty"), r.get("source_role"), r.get("relation_type"), r.get("evidence_chain"), r.get("action")]
@@ -1249,8 +1339,21 @@ def build_dd_docx(
                 highlight_cols={2, 4},
             )
 
-    # Section 8: 指标口径与专业术语注释
-    _sec("指标口径与专业术语注释", "对本备忘录涉及的尽调口径、风险分类与核验机制做统一解释。")
+    # Bottom Appendices: ONLY 口径与边界 + 指标口径与专业术语注释
+    _add_section_heading(doc, "附录一：口径与边界", "界定本次尽调核查的数据范围、公开参考依据与阅读使用边界。")
+    _add_styled_table(
+        doc,
+        ["口径与边界维度", "说明"],
+        [
+            ["数据范围", caliber_obj.get("data_scope", "-")],
+            ["参考依据", caliber_obj.get("reference_basis", "-")],
+            ["需要注意的点", caliber_obj.get("attention_text", "-")],
+        ],
+        [3.4, 14.0],
+        highlight_cols={1},
+    )
+
+    _add_section_heading(doc, "附录二：指标口径与专业术语注释", "对本备忘录涉及的尽调口径、风险分类与核验机制做统一解释。")
     _add_styled_table(
         doc,
         ["专业术语", "口径定义与业务解读"],

@@ -20,8 +20,14 @@ from typing import Any, Dict, List, Mapping, Optional
 import mcp_orchestration as orch
 import cross_analysis as xa
 from dd_memo_model import build_dd_dossier_model
-from dd_forensics import build_dd_forensics, probe_dd_deep
+from dd_forensics import (
+    build_dd_forensics,
+    compute_dd_dual_track,
+    evaluate_dd_dual_gate,
+    probe_dd_deep,
+)
 from dd_conclusions import synthesize_dd_conclusions
+import risk_time_split as rts
 from cross_analysis import (
     _pick,
     _i,
@@ -46,6 +52,7 @@ _BASE_FIELDS = [
         ("统一社会信用代码", "socialCreditCode", "scCode", "信用代码"),
     ),
     ("法定代表人", ("法定代表人", "legalRepresentative", "法人代表")),
+    ("实际控制人", ("实际控制人", "actualController")),
     ("企业类型", ("企业类型", "enterpriseType")),
     ("行业", ("行业", "industry", "industryName")),
     ("注册资本", ("注册资本", "regCapital", "regCapitalValue")),
@@ -105,18 +112,106 @@ def _risk_dim_rows(data: Mapping[str, Any]) -> List[Dict[str, Any]]:
     return rows
 
 
+def _bucket_label(bucket: str) -> str:
+    if bucket == "current":
+        return "当前/近12月"
+    if bucket == "historical":
+        return "历史(>12月)"
+    return "待核验日期"
+
+
+def _enforcement_rows(data: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """Dated enforcement (被执行人) records split into Current-12m vs Historical."""
+    raw_list = [r for r in (_risk(data).get("enforcements") or []) if isinstance(r, dict)]
+    if not raw_list:
+        return []
+    sp = rts.split_records_by_recency(
+        raw_list,
+        ("efCaseCreateTime", "caseCreateTime", "publishDate"),
+        case_no_keys=("efCaseNumberDetail", "caseNumber"),
+    )
+    tagged = list(sp["current"]) + list(sp["historical"]) + list(sp["undated"])
+    tagged.sort(key=lambda x: str(x.get("_risk_date") or ""), reverse=True)
+    rows: List[Dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for r in tagged:
+        case_no = str(_pick(r, "efCaseNumberDetail", "caseNumber", "案号") or "-")
+        c_date = str(_pick(r, "efCaseCreateTime", "caseCreateTime", "立案日期") or r.get("_risk_date") or "-")
+        key = (case_no, c_date)
+        if key in seen:
+            continue
+        seen.add(key)
+        b = str(r.get("_risk_bucket") or "undated")
+        rows.append({
+            "案号": case_no,
+            "立案日期": c_date,
+            "时效分层": "当前/近12月新增" if b == "current" else ("历史(>12月)" if b == "historical" else "待核验日期"),
+        })
+        if len(rows) >= 50:
+            break
+    return rows
+
+
+def _fmt_related_persons(val: Any) -> str:
+    if isinstance(val, list):
+        names = [
+            str(x.get("name") or "").strip() if isinstance(x, Mapping) else str(x).strip()
+            for x in val
+        ]
+        names = [n for n in names if n and n != "-"]
+        return "、".join(dict.fromkeys(names)) or "-"
+    return str(val or "-")
+
+
+def _judicial_display_rows(
+    data: Mapping[str, Any], key: str, rows: List[Dict[str, Any]], limit: int,
+) -> List[Dict[str, Any]]:
+    if key in (_risk(data).get("judicial_timing_counts") or {}) and len(rows) > limit:
+        return [rows[i * (len(rows) - 1) // (limit - 1)] for i in range(limit)]
+    return rows[:limit]
+
+
+def _announcement_rows(data: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """Court announcement (法院公告) detail records with Current-12m vs Historical tag."""
+    raw_list = [r for r in (_risk(data).get("court_announcements") or []) if isinstance(r, dict)]
+    if not raw_list:
+        return []
+    sp = rts.split_records_by_recency(raw_list, ("publishDate", "caPublishDate"))
+    tagged = list(sp["current"]) + list(sp["historical"]) + list(sp["undated"])
+    rows: List[Dict[str, Any]] = []
+    seen: set[str] = set()
+    for r in tagged:
+        cid = str(r.get("caseId") or json.dumps(r, ensure_ascii=False, sort_keys=True, default=str))
+        if cid in seen:
+            continue
+        seen.add(cid)
+        rows.append({
+            "公告类型": str(_pick(r, "caseType", "caType", "公告类型") or "法院公告"),
+            "法院": str(_pick(r, "publishUnit", "court", "法院") or "-"),
+            "相关主体": _fmt_related_persons(r.get("caseRelatedPerson") or _pick(r, "partyName", "相关主体")),
+            "发布日期": str(_pick(r, "publishDate", "caPublishDate", "发布日期") or "-"),
+            "时效分层": _bucket_label(str(r.get("_risk_bucket") or "")),
+        })
+    return _judicial_display_rows(data, "court_announcements", rows, 25)
+
+
 def _hearing_rows(data: Mapping[str, Any]) -> List[Dict[str, Any]]:
-    """Court hearing detail records."""
+    """Court hearing detail records with Current-12m vs Historical tag."""
+    raw_list = [h for h in (_risk(data).get("court_hearings") or []) if isinstance(h, dict)]
+    sp = rts.split_records_by_recency(
+        raw_list,
+        ("hearingDate", "courtTime", "startDate", "publishDate", "noticeDate"),
+        case_no_keys=("relatedCaseNumber", "caseNo", "caseNumber", "caCaseNo"),
+    )
+    tagged = list(sp["current"]) + list(sp["historical"]) + list(sp["undated"])
     rows = []
     seen = set()
-    for h in _risk(data).get("court_hearings") or []:
-        if not isinstance(h, dict):
-            continue
-        raw_key = json.dumps(h, ensure_ascii=False, sort_keys=True, default=str)
+    for h in tagged:
+        raw_key = str(h.get("caseId") or json.dumps(h, ensure_ascii=False, sort_keys=True, default=str))
         if raw_key in seen:
             continue
         seen.add(raw_key)
-        case_no = _pick(h, "caseNo", "caseNumber", "caCaseNo", "案号")
+        case_no = _pick(h, "relatedCaseNumber", "caseNo", "caseNumber", "caCaseNo", "案号")
         hearing_date = _pick(
             h,
             "hearingDate",
@@ -127,34 +222,27 @@ def _hearing_rows(data: Mapping[str, Any]) -> List[Dict[str, Any]]:
             "开庭日期",
             "发布日期",
         )
+        parties = _fmt_related_persons(
+            h.get("caseRelatedPerson")
+            or _pick(h, "enterpriseName", "partyName", "relatedEntity", "当事人", "相关主体")
+        )
         rows.append(
             {
                 "案号": str(case_no or "-"),
                 "案由": str(_pick(h, "case_reason", "caseReason", "案由") or "-"),
                 "法院": str(_pick(h, "publishUnit", "court", "法院") or "-"),
-                "相关主体": str(
-                    _pick(
-                        h,
-                        "enterpriseName",
-                        "partyName",
-                        "relatedEntity",
-                        "当事人",
-                        "相关主体",
-                    )
-                    or "-"
-                ),
+                "相关主体": parties,
                 "开庭/发布日期": str(hearing_date or "-"),
                 "公告类型": str(_pick(h, "caseType", "公告类型") or "开庭公告"),
+                "时效分层": _bucket_label(str(h.get("_risk_bucket") or "")),
                 "去重键状态": (
                     "案号+日期可用"
                     if case_no and hearing_date
-                    else "缺少案号或日期，无法逐案去重"
+                    else ("案号年份可用" if case_no else "缺少案号或日期，无法逐案去重")
                 ),
             }
         )
-        if len(rows) >= 20:
-            break
-    return rows
+    return _judicial_display_rows(data, "court_hearings", rows, 30)
 
 
 def _hearing_note(data: Mapping[str, Any], rows: List[Dict[str, Any]]) -> str:
@@ -168,6 +256,11 @@ def _hearing_note(data: Mapping[str, Any], rows: List[Dict[str, Any]]) -> str:
         json.dumps(item, ensure_ascii=False, sort_keys=True, default=str)
         for item in raw_records
     }
+    if "court_hearings" in (_risk(data).get("judicial_timing_counts") or {}):
+        return (
+            f"来源披露 {reported if reported is not None else '未知'} 条，沿来源排序分段取得 {len(unique_raw)} 条"
+            f"唯一原始记录，展示 {len(rows)} 条供逐案核查。该去重口径以原始记录为单位。"
+        )
     reconciliation = ""
     reported_count = _i(reported)
     if reported_count is not None and reported_count != len(unique_raw):
@@ -214,16 +307,10 @@ def _restriction_rows(data: Mapping[str, Any]) -> List[Dict[str, Any]]:
 
 def _restriction_note(data: Mapping[str, Any], rows: List[Dict[str, Any]]) -> str:
     reported = xa._litigation_summary(data)["restricted"]
-    reconciliation = ""
-    if reported is not None and reported != len(rows):
-        reconciliation = (
-            f"；上游统计 {reported} 条与当前展示 {len(rows)} 条不一致，"
-            "当前未能对账，不推断差异原因"
-        )
     return (
         f"上游统计 {reported if reported is not None else '未知'} 条；"
-        f"当前展示 {len(rows)} 条明细（单页样本，不等同总量）"
-        f"{reconciliation}；限制高消费是尽调重大风险信号，需核查执行标的与履行情况"
+        f"当前展示 {len(rows)} 条代表性明细（分页采样样本，详见「口径与边界」）"
+        "；限制高消费是尽调重大风险信号，需核查执行标的与履行情况"
     )
 
 
@@ -578,7 +665,7 @@ def apply_content_review(
 def build_direct_payload(
     enterprise: str, keyword_type: str, *, dry_run: bool, skills_root: str,
     max_pages: Optional[int] = None, calls: Any = None,
-    deep_probe: bool = False, probe_top: int = 10,
+    deep_probe: bool = False, probe_top: int = 10, report_focus: str = "transaction",
 ) -> Dict[str, Any]:
     # 1. Collect multi-source data (live MCP or cached reports)
     data = orch.collect_direct(
@@ -601,14 +688,15 @@ def build_direct_payload(
         _pick(identity_base, "统一社会信用代码", "socialCreditCode", "信用代码") or ""
     ).strip()
     subject_confirmed = (
-        identity_name not in ("", "-")
+        resolved.get("resolved") is not False
+        and identity_name not in ("", "-")
         and identity_code not in ("", "-")
         and identity_name == canon
     )
     subject_reason = (
         "工商基础信息中的企业名称和统一社会信用代码已返回"
         if subject_confirmed
-        else "工商基础信息未返回可核验企业名称及统一社会信用代码"
+        else "未能同时核验企业名称与统一社会信用代码"
     )
 
     if errors:
@@ -661,7 +749,7 @@ def build_direct_payload(
         # Preserve the upstream level verbatim. Judicial exposure is a reason to
         # verify, not evidence that the upstream level itself contradicts it.
         risk_level_display = (
-            f"{upstream_level}（存在司法暴露，需人工核验；不作低风险背书）"
+            f"{upstream_level}，另有司法记录需要核实"
             if judicial_exposure and not any(
                 token in upstream_level for token in ("高", "严重")
             )
@@ -680,7 +768,8 @@ def build_direct_payload(
     ]
     if not subject_confirmed:
         verdict.update(
-            level="主体未确认",
+            gate_code="blocked",
+            level="主体未确认 · 暂停评级",
             recommendation="仅作具名检索线索",
             summary="工商名称与统一社会信用代码未同时确认；返回内容不得归属于目标主体，不作风险或尽调评级。",
             blockers=[],
@@ -769,7 +858,7 @@ def build_direct_payload(
                 "title": "综合风险评分",
                 "kind": "gauge",
                 "chart": {"value_key": "风险评分", "level_key": "风险等级", "max": 100},
-                "note": "上游风险评分原始口径；若与司法事件数量冲突，不作为低风险背书",
+                "note": "评分沿用原始记录，判断风险时还需核对司法记录",
                 "pair_with": "dd_risk_dims",
             },
             {"风险评分": risk_score, "风险等级": risk_level_display},
@@ -786,7 +875,45 @@ def build_direct_payload(
         risk_rows,
     )
 
-    # --- 风险案件明细（尽调核心：展开具体案件，而非只给数字）---
+    # --- 风险案件明细（尽调核心：展开具体案件，按近12个月vs历史分层）---
+    enf_rows = _enforcement_rows(data)
+    _add(
+        {
+            "key": "dd_enforcements",
+            "title": "被执行人按时效分层明细",
+            "kind": "table",
+            "note": "按立案日期以12个月切分点区分「当前/近12月新增」与「历史(>12月)」执行记录",
+            "columns": [
+                ("案号", "案号"),
+                ("立案日期", "立案日期"),
+                ("时效分层", "时效分层"),
+            ],
+        },
+        enf_rows,
+    )
+
+    ann_rows = _announcement_rows(data)
+    timing_counts = _risk(data).get("judicial_timing_counts") or {}
+    _add(
+        {
+            "key": "dd_announcements",
+            "title": "法院公告明细",
+            "kind": "table",
+            "note": (
+                "沿来源排序分段抽取的法院公告明细，按记录日期标注各条时效。"
+                if "court_announcements" in timing_counts else "法院公告记录（含近12个月vs历史时效归类）"
+            ),
+            "columns": [
+                ("公告类型", "公告类型"),
+                ("法院", "法院"),
+                ("相关主体", "相关主体"),
+                ("发布日期", "发布日期"),
+                ("时效分层", "时效分层"),
+            ],
+        },
+        ann_rows,
+    )
+
     hearing_rows = _hearing_rows(data)
     _add(
         {
@@ -801,6 +928,7 @@ def build_direct_payload(
                 ("相关主体", "相关主体"),
                 ("开庭/发布日期", "开庭/发布日期"),
                 ("公告类型", "公告类型"),
+                ("时效分层", "时效分层"),
                 ("去重键状态", "去重键状态"),
             ],
         },
@@ -997,7 +1125,7 @@ def build_direct_payload(
     metrics: List[Dict[str, Any]] = list(cross["metrics"])
     for item in metrics:
         if item.get("label") == "上游风险评分":
-            item["hint"] = "上游原始口径；若与司法事件数量冲突，不作为低风险背书"
+            item["hint"] = "评分沿用原始记录，判断风险时还需核对司法记录"
             if judicial_exposure:
                 item.pop("delta", None)
         elif item.get("label") == "专利储备":
@@ -1078,7 +1206,7 @@ def build_direct_payload(
     data_facts = []
     if risk_score is not None:
         data_facts.append(
-            f"上游风险评分 {risk_score}（{risk_level}；不作为低风险背书）"
+            f"上游风险评分 {risk_score}（{risk_level}）"
         )
     if inv_total:
         data_facts.append(f"对外投资 {inv_total} 家")
@@ -1102,6 +1230,7 @@ def build_direct_payload(
         core = {}
         metrics = []
         insights = []
+        n_sources = 0
         rep_records = [
             {
                 "维度": "检索状态",
@@ -1186,6 +1315,7 @@ def build_direct_payload(
                 "patent-mcp-server",
                 "recruitment-mcp-server",
             ],
+            "report_focus": report_focus,
             "mode": source_mode,
             "dry_run": dry_run,
             "generated_at": dt.datetime.now()
@@ -1193,8 +1323,46 @@ def build_direct_payload(
             .isoformat(timespec="seconds"),
             "quality_report": quality,
             "tool_errors": list(errors.keys()) if errors else [],
+            "upstream_risk_level": str(_risk(data).get("level") or ""),
+            "upstream_risk_reasons": list(_risk(data).get("score_reason") or []),
+            "holder_source": str((data.get("enterprise") or {}).get("holder_source") or "工商公示股东"),
         },
     }
+    if not subject_confirmed:
+        # A named search lead cannot attribute source records to the target.
+        for key in ("upstream_risk_level", "upstream_risk_reasons", "holder_source"):
+            report["data_source"].pop(key, None)
+        reviewed = apply_content_review(report)
+        if dry_run:
+            # Build the labeled demonstration from its own fixture.
+            dossier = build_dd_dossier_model(reviewed, dry_run=True)
+            reviewed["core_analysis"]["dd_dossier"] = dossier
+            reviewed["risk_dual_track"] = dossier["risk_dual_track"]
+            reviewed["data_source"]["mode"] = "sample"
+            reviewed["title"] = f"{canon} 尽调样例演练"
+            sample_summary = dossier["verdict_summary"]
+            reviewed["abstract"] = reviewed["summary"] = sample_summary
+            reviewed["executive_summary"] = [sample_summary]
+            reviewed["verdict"].update(
+                level=dossier["verdict_level"],
+                recommendation=dossier["verdict_recommendation"],
+                summary=sample_summary,
+            )
+            reviewed["caliber"]["data_scope"] = "离线样例演练，覆盖工商与股权、双轨风险分层及交割核验清单。"
+            reviewed["insights"] = [{
+                "feature": "离线样例的风险时效核验",
+                "evidence": "离线样例演练（非实采数据）设置了近12个月及历史两个时间窗口。",
+                "interpretation": "样例仅用于演练司法记录的时效分层与交割核验。",
+            }]
+        return reviewed
+
+    # Compute Current-12m vs Historical Dual-Track Risk directly on live/raw risk bundle
+    dual_track = compute_dd_dual_track(_risk(data))
+    report["risk_dual_track"] = dual_track
+    if _risk(data).get("judicial_timing_counts"):
+        report["caliber"]["limit"] += (
+            " 分段抽取的司法公告明细用于逐项核查，相应的时效计数和日期覆盖来源起始样本。"
+        )
     if meta.get("source") == "live":
         from common import attach_pagination
 
@@ -1202,23 +1370,32 @@ def build_direct_payload(
         call_usage = meta.get("call_usage")
         if isinstance(call_usage, dict) and call_usage:
             report["data_source"]["call_usage"] = call_usage
-        if max_pages is None:
-            budget_note = (
-                "明细接口默认按单页预算采集（每接口仅请求第 1 页，该页同时用于分析与上游 total 发现，不重复计费）；"
-                "如需更多明细页，请先规划所需结论与数据维度，再用 --max-pages N 明确页数预算；"
-                "若预算不足以支撑关键结论，必须说明证据缺口与预计所需额外页数，不得悄悄降级结论或扩大计费范围。"
-            )
-            report["caliber"]["limit"] += budget_note
+        pending_sources = meta.get("billing_unconfirmed_sources")
+        if pending_sources:
+            report["data_source"]["billing_status"] = "unconfirmed"
+            report["data_source"]["billing_unconfirmed_sources"] = pending_sources
+            report["caliber"]["limit"] += "部分来源的查询计费状态待确认，已保留取得的记录。"
+        if max_pages is not None:
+            report["caliber"]["limit"] += f"每项明细最多采集 {max_pages} 页。"
+        report["caliber"]["limit"] += "各项明细的采集量及披露总量见分页统计。"
         for note in (meta.get("schema_limited") or {}).values():
             report["caliber"]["limit"] += note
     reviewed = apply_content_review(report, evidence)
-    dossier = build_dd_dossier_model(reviewed, dry_run=dry_run)
+
+    # Probe capital-prioritized subsidiaries & related counterparties first so gate_decision sees contagion!
     probe_res: Optional[Dict[str, Any]] = None
     if (not dry_run) and deep_probe and probe_top > 0 and subject_confirmed:
         probe_res = probe_dd_deep(canon, _investments(data), max_entities=probe_top)
-    reviewed.setdefault("core_analysis", {})["dd_dossier"] = dossier
+
+    # Build preliminary dossier -> forensics (with dual_track + probe_res) -> re-sync verdict & dossier
+    prelim_dossier = build_dd_dossier_model(reviewed, dry_run=dry_run)
     dd_f = build_dd_forensics(
-        dossier, report=reviewed, probe_result=probe_res, dry_run=dry_run
+        prelim_dossier,
+        report=reviewed,
+        probe_result=probe_res,
+        dual_track=dual_track,
+        upstream_reasons=list(_risk(data).get("score_reason") or []),
+        dry_run=dry_run,
     )
     dd_f["deep_probe_enabled"] = bool(deep_probe)
     if not deep_probe:
@@ -1228,8 +1405,54 @@ def build_direct_payload(
         if isinstance(dd_f.get("summary_kpis"), dict):
             dd_f["summary_kpis"]["probed_subsidiaries"] = 0
             dd_f["summary_kpis"]["contagion_alerts"] = 0
+            dd_f["summary_kpis"]["p0_subsidiaries"] = 0
             dd_f["summary_kpis"]["related_counterparties"] = 0
-    reviewed["core_analysis"]["dd_forensics"] = dd_f
+    reviewed.setdefault("core_analysis", {})["dd_forensics"] = dd_f
+
+    # Sync top-level verdict & KPI metrics with Dual-Track Gate Decision
+    gate_dec = dd_f.get("gate_decision") or {}
+    if gate_dec.get("gate_label") and not dry_run:
+        reviewed["verdict"] = {
+            **dict(reviewed.get("verdict") or {}),
+            "gate_code": gate_dec.get("gate_code"),
+            "level": gate_dec.get("gate_label"),
+            "recommendation": gate_dec.get("recommendation"),
+            "summary": gate_dec.get("summary"),
+            "blockers": list(gate_dec.get("red_triggers") or []),
+            "key_concerns": list(gate_dec.get("yellow_triggers") or []),
+            "historical_note": gate_dec.get("historical_note"),
+            "score_reality_deviation": gate_dec.get("score_reality_deviation"),
+        }
+    sc_cnt = dual_track.get("summary_counts") or {}
+    if subject_confirmed:
+        _ec = int(sc_cnt.get("enforcement_current") or 0)
+        _eh = int(sc_cnt.get("enforcement_historical") or 0)
+        _et = int(sc_cnt.get("enforcement_total") or 0)
+        _enf_val = f"≥{_ec} 条" if (_et > _ec + _eh and _ec >= 50) else f"{_ec} 条"
+        _enf_hint = (
+            f"最新50条样本全在近12月内（累计总量 {_et} 条）"
+            if (_et > _ec + _eh and _ec >= 50)
+            else f"12个月前历史 {_eh} 条（累计 {_et} 条）"
+        )
+        extra_metrics = [
+            {
+                "label": "交易推进建议",
+                "value": str(gate_dec.get("gate_label") or reviewed["verdict"].get("level") or "-"),
+                "hint": f"分别核查当前存续、近12个月新增及历史记录（分界日期 {dual_track.get('cutoff_date', '-')}）",
+            },
+            {
+                "label": "近12月新增被执行",
+                "value": _enf_val,
+                "hint": _enf_hint,
+            },
+        ]
+        reviewed["metrics"] = extra_metrics + [
+            m for m in (reviewed.get("metrics") or [])
+            if m.get("label") not in ("交易推进建议", "尽调准入闸口", "近12月新增被执行")
+        ]
+
+    # Rebuild final dossier with synchronized forensics + gate_decision + dual_track
+    reviewed["core_analysis"]["dd_dossier"] = build_dd_dossier_model(reviewed, dry_run=dry_run)
     reviewed.setdefault("data_source", {})["enabled_modules"] = {"deep_probe_enabled": bool(deep_probe)}
     raw_cnt = sum(
         len(v) for k, v in core.items()
@@ -1237,6 +1460,6 @@ def build_direct_payload(
     ) + int((probe_res or {}).get("probed_subsidiaries") or 0) + int(((probe_res or {}).get("channel_snapshot") or {}).get("bidding_count") or 0)
     reviewed["data_source"]["data_hygiene"] = {
         "raw_records": raw_cnt,
-        "summary_text": f"多域原始数据已执行主体归一、列表去重及缺失值核查（核查明细记录 {raw_cnt} 条）。",
+        "summary_text": f"多域原始数据已执行主体归一、列表去重、近12个月与历史时效切分及缺失值核查（核查明细记录 {raw_cnt} 条）。",
     }
     return synthesize_dd_conclusions(reviewed)

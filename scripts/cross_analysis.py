@@ -398,7 +398,7 @@ def specialty_scores(data: Mapping[str, Any]) -> Dict[str, Any]:
         "average": avg,
         "rating_eligible": eligible,
         "minimum_domains": 3,
-        "gate_reason": None if eligible else "主体、关键域或司法风险门禁未满足",
+        "gate_reason": None if eligible else "主体身份、重点数据或司法风险需进一步核验",
     }
 
 
@@ -449,7 +449,7 @@ def insight_risk_contagion(data: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
         parts.append(f"限制高消费 {restrictions} 条")
     severe = (hearings or 0) >= 100 or (restrictions or 0) > 0
     interpretation = (
-        "司法暴露达到人工核验门禁，不予综合评级；需按案由、时间、标的金额和主体相关性复核。"
+        "司法记录需按案由、时间、标的金额及主体关联逐项核验，暂缓综合评级。"
         if severe
         else "关联投资与司法记录仅反映暴露面，不能据展示样本推断全部关联方受牵连。"
     )
@@ -515,7 +515,7 @@ def insight_expansion_risk(data: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
         return None
     evidence = f"经营趋势命中 {len(active)} 项；当前招聘 {current if current is not None else '未知'}；开庭 {hearings if hearings is not None else '未知'}；限高 {restrictions if restrictions is not None else '未知'}。"
     if (hearings or 0) >= 100 or (restrictions or 0) > 0:
-        interp = "存在扩张活动线索，但司法暴露触发人工核验门禁，不能解释为稳健扩张或风险可控。"
+        interp = "已发现业务扩张线索。评估经营稳定性前，需先复核相关司法记录。"
     else:
         interp = "经营与招聘仅为公开活动线索；缺少现金流、负债和统一观察窗口，不能评价扩张稳健性。"
     return {
@@ -555,7 +555,7 @@ def insight_litigation_structure(data: Mapping[str, Any]) -> Optional[Dict[str, 
         or (executed or 0) > 0
         or (dishonest or 0) > 0
     ):
-        interp = "司法暴露触发人工核验门禁；展示数量不代表案件去重后数量，需核验日期、案号、案由、标的和主体关联。"
+        interp = "本节按记录计数。需核验日期、案号、案由、标的金额及主体关联，并识别同一案件的多条记录。"
     else:
         interp = "仅列示司法公开记录，不因数量较少直接认定低风险或风险可控。"
     return {
@@ -568,21 +568,34 @@ def insight_litigation_structure(data: Mapping[str, Any]) -> Optional[Dict[str, 
 def _holder_rows(data: Mapping[str, Any]) -> List[Dict[str, Any]]:
     rows = []
     for h in _holders(data)[:15]:
-        ratio = _pick(h, "持股比例", "ratio", "占比")
+        ratio = _pick(h, "持股比例", "ratio", "shareHoldingRatio", "占比")
         sub = _pick(h, "认缴金额", "subscriptionDetail", "认缴", "认缴/实缴")
         if isinstance(sub, dict):
             sub = sub.get("amount") or sub.get("value")
         paid = _pick(h, "实缴金额", "payAmount", "实缴", "paidAmount", "认缴/实缴")
+        shares = h.get("shareHolding")
+        sub_txt = _amount_text(sub)
+        if sub_txt == "-" and shares not in (None, "", 0, "0"):
+            try:
+                sv = float(shares)
+                if sv >= 1e8:
+                    sub_txt = f"{sv / 1e8:.2f}亿股"
+                elif sv >= 1e4:
+                    sub_txt = f"{sv / 1e4:.2f}万股"
+                else:
+                    sub_txt = f"{int(sv):,}股"
+            except (TypeError, ValueError):
+                sub_txt = str(shares)
         rows.append(
             {
                 "股东名称": str(
                     _pick(h, "股东名称", "name", "名称", "holderName") or "-"
                 ),
                 "持股比例": format_source_ratio(ratio),
-                "认缴金额": _amount_text(sub),
+                "认缴金额": sub_txt,
                 "实缴金额": _amount_text(paid),
                 "股东类型": str(
-                    _pick(h, "股东类型", "holderType", "entityType") or "-"
+                    _pick(h, "股东类型", "holderType", "shareHoldingType", "entityType") or "-"
                 ),
             }
         )
@@ -644,9 +657,29 @@ def _clean_amount(value: Any) -> str:
     return s
 
 
+def _invest_sort_key(inv: Mapping[str, Any]) -> tuple[int, float, float]:
+    status = str(_pick(inv, "operStatus", "经营状态", "状态") or "")
+    is_active = 0 if any(k in status for k in ("注销", "吊销", "清算", "停业")) else 1
+    cap_raw = _pick(inv, "subscriptionAmount", "投资金额", "regCapital", "注册资本")
+    cap_val = 0.0
+    if isinstance(cap_raw, Mapping):
+        try:
+            cap_val = float(cap_raw.get("value") or cap_raw.get("amount") or 0)
+        except (TypeError, ValueError):
+            cap_val = 0.0
+    elif cap_raw not in (None, "", "-"):
+        s = str(cap_raw)
+        mult = 1e8 if "亿" in s else (1e4 if "万" in s else 1.0)
+        fv = _f(s)
+        cap_val = (fv or 0.0) * mult
+    rat = _ratio_pct(_pick(inv, "ratio", "持股比例", "占股比例", "投资比例")) or 0.0
+    return (is_active, cap_val, rat)
+
+
 def _investment_rows(data: Mapping[str, Any]) -> List[Dict[str, Any]]:
     rows = []
-    for inv in _investments(data)[:15]:
+    sorted_invs = sorted(_investments(data), key=_invest_sort_key, reverse=True)
+    for inv in sorted_invs[:15]:
         iratio = _pick(inv, "ratio", "持股比例", "占股比例", "投资比例")
         rows.append(
             {
@@ -748,7 +781,7 @@ def build_verdict(data: Mapping[str, Any], scores: Mapping[str, Any]) -> Dict[st
         evidence_note = (
             "、".join((blockers + concerns)[:4]) or "主体确认、关键域或工具调用证据不足"
         )
-        summary = f"评级门禁未满足，不予综合评级。需核验：{evidence_note}。"
+        summary = f"暂缓综合评级，待核验以下事项：{evidence_note}。"
     elif blockers:
         level = "不建议合作"
         recommendation = "不建议合作" if len(blockers) >= 2 else "需深入调查"
