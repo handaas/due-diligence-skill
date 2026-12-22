@@ -1,16 +1,16 @@
-# due-diligence-skill：已验收示例
+# due-diligence-skill：业务场景示例交付物
 
-本目录只展示 **4 个完全通过的真实正向场景**（最低要求4例）。
+本目录与 [README.md](../README.md)、[PRODUCT_README.md](../PRODUCT_README.md) 中的业务场景一一对应，提供可直接打开查阅的最新完整交付物组合。
 
-每例均为真实、非空、非缓存调用；技术检查、独立业务检查和离线浏览器检查全部通过。不把空数据、报错处理或仅生成页面计作通过。历史验收记录保留在本地 test-records/；本目录的 HTML/Markdown 由原 JSON 重渲染，不代表重新查询或重新验收。
+| 场景标题 | 模式 | 示例对象 | 快速查看交付物 |
+| --- | --- | --- | --- |
+| [北京碧水源科技股份有限公司 尽调评估报告](dd_bishuiyuan/README.md) | `enterprise` | 北京碧水源科技股份有限公司 | [Word](dd_bishuiyuan/尽调风险备忘录与红旗报告_北京碧水源科技股份有限公司.docx) · [JSON](dd_bishuiyuan/data.json) |
+| [投并购多标的对比尽调与准入初筛：深圳迈瑞生物医疗电子 vs 上海联影医疗科技](dd_compare_mindray_uih/README.md) | `ma_compare` | 深圳迈瑞生物医疗电子 vs 上海联影医疗科技 | [Word](dd_compare_mindray_uih/并购标的对比尽调备忘录_深圳迈瑞生物医疗电子_vs_上海联影医疗科技.docx) · [JSON](dd_compare_mindray_uih/data.json) |
+| [恒大地产集团有限公司 尽调评估报告](dd_evergrande/README.md) | `enterprise` | 恒大地产集团有限公司 | [Word](dd_evergrande/尽调风险备忘录与红旗报告_恒大地产集团有限公司.docx) · [JSON](dd_evergrande/data.json) |
 
-| 场景 | 真实使用需求 | 报告 |
-|---|---|---|
-| [投资前综合尽调](01-investment-review/README.md) | 对宁德时代新能源科技股份有限公司做投资前尽调，重点核验股权、经营、风险、知识产权和招聘信号。 | [HTML](01-investment-review/report.html) / [MD](01-investment-review/report.md) / [JSON](01-investment-review/report.json) |
-| [制造企业产研能力尽调](04-manufacturing-scale/README.md) | 对比亚迪股份有限公司做制造与研发能力尽调，观察经营规模、专利和招聘趋势是否匹配。 | [HTML](04-manufacturing-scale/report.html) / [MD](04-manufacturing-scale/report.md) / [JSON](04-manufacturing-scale/report.json) |
-| [高增长招聘信号尽调](05-growth-hiring/README.md) | 评估小米科技有限责任公司的经营和招聘变化，检查快速扩张是否伴随风险或融资压力。 | [HTML](05-growth-hiring/report.html) / [MD](05-growth-hiring/report.md) / [JSON](05-growth-hiring/report.json) |
-| [知识产权导向尽调](06-ip-innovation/README.md) | 对华为技术有限公司开展创新资产尽调，结合专利储备、经营规模和风险记录判断技术资产基础。 | [HTML](06-ip-innovation/report.html) / [MD](06-ip-innovation/report.md) / [JSON](06-ip-innovation/report.json) |
+## 说明与归档
 
-- [逐例验收结果](results.json) · [业务复核](review.json) · [证据摘要](evidence-index.json)
-- 完整测试记录仅存于本地 test-records/live-replaced-20261027/（仅本地审计用，不随本目录发布），不属于可展示示例。
-- 当前数据与结论限于原查询时点及公开样本；覆盖率不代表准确率或低风险。
+- 场景元数据清单：[scenarios.json](scenarios.json)
+- 以上示例均由实测数据按当前规范离线复编而成；各项指标口径、样本边界及局限详见各场景子目录 `README.md` 与报告文末「口径与边界」。
+- 早期历史验收批次（2026-10-27）原始记录保留在本地 `test-records/live-replaced-20261027/`（仅本地审计留档，不随远端仓库发布）。
+- 若场景包含 HTML 交互看板/报告，支持在浏览器中直接打开、离线交互筛选以及通过打印功能导出 PDF。

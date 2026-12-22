@@ -113,15 +113,27 @@ python3 due-diligence-skill/scripts/verify_gate.py due-diligence-skill/output/dd
   - 多标的对比模式生成 `并购标的对比尽调备忘录_<标的>.docx`，对比研发专利、招采、风险时效与核心子公司，附各标的核验清单。年度中标次数与公开金额的中标次数分别列示。500 万元及以上中标占比以公开金额的中标次数为分母。历史快照缺少必要原始分档时，暂停相关评分并列明待补材料。
 - **结构化数据包（`data.json`）**：完整结构化分析数据、`data_insights`、`risk_dual_track` 与 `quality_report`。
 
+### 快速查看示例交付物
+
+全部业务场景示例成品已整理在 [examples/README.md](examples/README.md)，点击下方链接可直接快速查看：
+
+| 示例场景 | 模式 | 快速查看 |
+| --- | --- | --- |
+| 北京碧水源科技股份有限公司 尽调评估报告 | `enterprise` | [Word](examples/dd_bishuiyuan/尽调风险备忘录与红旗报告_北京碧水源科技股份有限公司.docx) · [JSON](examples/dd_bishuiyuan/data.json) · [说明](examples/dd_bishuiyuan/README.md) |
+| 投并购多标的对比尽调与准入初筛：深圳迈瑞生物医疗电子 vs 上海联影医疗科技 | `ma_compare` | [Word](examples/dd_compare_mindray_uih/并购标的对比尽调备忘录_深圳迈瑞生物医疗电子_vs_上海联影医疗科技.docx) · [JSON](examples/dd_compare_mindray_uih/data.json) · [说明](examples/dd_compare_mindray_uih/README.md) |
+| 恒大地产集团有限公司 尽调评估报告 | `enterprise` | [Word](examples/dd_evergrande/尽调风险备忘录与红旗报告_恒大地产集团有限公司.docx) · [JSON](examples/dd_evergrande/data.json) · [说明](examples/dd_evergrande/README.md) |
+
 ## 目录结构与延伸阅读
 
 ```text
 due-diligence-skill/
 ├── README.md                      # 安装、配置与使用指南
+├── PRODUCT_README.md              # 面向业务用户的产品介绍与场景说明
 ├── SKILL.md                       # 智能体使用契约、场景路由与写作规范
 ├── requirements.txt               # 本 Skill 独立运行依赖
 ├── agents/openai.yaml             # 智能体元数据定义
 ├── assets/config.example.json     # 脱敏示例配置
+├── examples/                      # 业务场景示例交付物与说明（见 examples/README.md）
 ├── references/
 │   ├── deliverable-spec.md        # 交付物规格说明
 │   ├── dimension-matrix.md        # 维度矩阵
@@ -136,6 +148,8 @@ due-diligence-skill/
 ```
 
 - [使用流程、意图路由与执行契约（SKILL.md）](SKILL.md)
+- [产品介绍与业务场景说明（PRODUCT_README.md）](PRODUCT_README.md)
+- [业务场景示例交付物总览（examples/README.md）](examples/README.md)
 - [交付物规格说明（`due-diligence-skill`）](references/deliverable-spec.md)
 - [维度矩阵](references/dimension-matrix.md)
 - [证据评分模型](references/evidence-scoring.md)

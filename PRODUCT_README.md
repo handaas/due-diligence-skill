@@ -83,6 +83,14 @@
 | 债务与履约专项核验 | Word 专报 + JSON 数据 | 失信、限高、近 12 个月新增执行与欠税清单，以及清偿核验动作 |
 | 投并购多标的横向对比初筛 | Word 专报 + JSON 数据 | 候选标的推进建议分级、研发与招采对比、各标的定向待补材料 |
 
+**快速查看示例交付物**（更多说明见 [示例总览](examples/README.md)）：
+
+| 示例场景 | 快速查看 |
+| --- | --- |
+| 北京碧水源科技股份有限公司 尽调评估报告 | [Word](examples/dd_bishuiyuan/尽调风险备忘录与红旗报告_北京碧水源科技股份有限公司.docx) · [JSON](examples/dd_bishuiyuan/data.json) · [说明](examples/dd_bishuiyuan/README.md) |
+| 投并购多标的对比尽调与准入初筛：深圳迈瑞生物医疗电子 vs 上海联影医疗科技 | [Word](examples/dd_compare_mindray_uih/并购标的对比尽调备忘录_深圳迈瑞生物医疗电子_vs_上海联影医疗科技.docx) · [JSON](examples/dd_compare_mindray_uih/data.json) · [说明](examples/dd_compare_mindray_uih/README.md) |
+| 恒大地产集团有限公司 尽调评估报告 | [Word](examples/dd_evergrande/尽调风险备忘录与红旗报告_恒大地产集团有限公司.docx) · [JSON](examples/dd_evergrande/data.json) · [说明](examples/dd_evergrande/README.md) |
+
 ## 💡 使用数据时，请留意
 
 - **7 类司法记录独立计次，不跨类相加。** 法院公告、立案公告、开庭公告、裁判文书、被执行人、失信被执行人与限制高消费分别统计，同一纠纷可能同时出现在多个类别中。
