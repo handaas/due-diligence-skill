@@ -398,15 +398,17 @@ def build_dd_workbook(payload: Mapping[str, Any], output_path: str | pathlib.Pat
 
     # Sheet 6: 交易疑点与关联方核查（L4 关闭时彻底隐藏子公司传导与对手方关联子表）
     core = payload.get("core_analysis") or {}
-    forensics = core.get("dd_forensics") or build_dd_forensics(
-        model, report=payload, dry_run=bool((payload.get("data_source") or {}).get("dry_run"))
-    )
     ds_enabled = (payload.get("data_source") or {}).get("enabled_modules") or {}
+    forensics = core.get("dd_forensics")
     deep_on = bool(
         forensics.get("deep_probe_enabled")
-        if "deep_probe_enabled" in forensics
+        if isinstance(forensics, Mapping) and "deep_probe_enabled" in forensics
         else ds_enabled.get("deep_probe_enabled", True)
     )
+    if not isinstance(forensics, Mapping):
+        forensics = build_dd_forensics(
+            model, report=payload, dry_run=bool((payload.get("data_source") or {}).get("dry_run")), deep_probe_enabled=deep_on
+        )
     fkpis = forensics.get("summary_kpis") or {}
     ws6 = wb.create_sheet("交易疑点与关联方核查" if deep_on else "交易疑点与交割先决条件")
     r = _banner(

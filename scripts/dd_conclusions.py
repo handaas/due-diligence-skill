@@ -216,7 +216,7 @@ def _apply_conclusions(
             extra_bits.append(consolidated_limit_note)
         if gate["small_truncated"]:
             lbl, f, t = gate["truncated"][0]
-            gate_txt = f"采样边界提示：{lbl}当前仅采集 {f}/{t} 条，明细级规律标注为「样本观察」，如需全量统计可扩大分页采样范围复核。"
+            gate_txt = f"采样边界提示：{lbl}当前仅采集 {f}/{t} 条，明细级规律标注为「样本观察」，如需全量统计可扩大记录采集范围复核。"
             if "采样边界提示" not in str(caliber.get("limit") or ""):
                 extra_bits.append(gate_txt)
         if extra_bits:
@@ -253,14 +253,20 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
             str(gate_dec.get("recommendation") or "逐项核对交割前核验清单"),
         ))
 
+    ds_en = (report.get("data_source") or {}).get("enabled_modules") or {}
+    deep_on = bool(
+        f.get("deep_probe_enabled")
+        if "deep_probe_enabled" in f
+        else ds_en.get("deep_probe_enabled", True)
+    )
     if dev.get("triggered"):
         sev = "P0红线" if dev.get("severity") == "严重背离" else "高关注"
         conf, cs = _detail_conf(0, gate, is_stats=True)
         out.append(_mk(
             sev, conf, cs, f"评分-现实背离核验（{dev.get('severity', '背离')}）",
             str(dev.get("headline") or "上游高评分与近12个月底层执行记录背离"),
-            str(dev.get("detail") or "以近12个月底层司法及子公司穿透记录为基准"),
-            "禁止以模型高分替代底层核验，逐案核实近12个月执行及并表子公司或有负债",
+            str(dev.get("detail") or ("以近12个月底层司法及子公司穿透记录为基准" if deep_on else "以近12个月底层司法记录为基准")),
+            "禁止以模型高分替代底层核验，逐案核实近12个月执行及并表子公司或有负债" if deep_on else "禁止以模型高分替代底层核验，逐案核实近12个月执行案件或有负债",
         ))
 
     # 1. Cross-domain contradictions (Red Flag / CP)
@@ -289,8 +295,8 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
         ))
 
     # 3. Subsidiary risk contagion (active P0/P1 only)
-    subs = [s for s in (f.get("subsidiary_contagion") or []) if isinstance(s, Mapping) and s.get("has_contagion")]
-    if subs:
+    subs = [s for s in (f.get("subsidiary_contagion") or []) if isinstance(s, Mapping) and s.get("has_contagion")] if deep_on else []
+    if deep_on and subs:
         conf, cs = _detail_conf(len(subs), gate, is_l4=True)
         p0_n = sum(1 for s in subs if str(s.get("contagion_tier") or "").startswith("P0"))
         sev = "P0红线" if p0_n > 0 else "高关注"
@@ -302,8 +308,8 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
         ))
 
     # 4. Related-party counterparties
-    rcps = list(f.get("related_counterparties") or [])
-    if rcps:
+    rcps = list(f.get("related_counterparties") or []) if deep_on else []
+    if deep_on and rcps:
         conf, cs = _detail_conf(len(rcps), gate, is_l4=True)
         out.append(_mk(
             "高关注", conf, cs, "隐性关联客商交易排查",

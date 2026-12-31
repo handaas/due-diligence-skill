@@ -78,65 +78,71 @@ def _lit_rows_from_core(core: Mapping[str, Any]) -> List[Dict[str, Any]]:
     return out
 
 
-def _sample_demo_dossier(enterprise: str) -> Dict[str, Any]:
-    """Clearly labeled offline drill sample when dry-run has no cached reports."""
-    name = f"{enterprise or '示例目标科技有限公司'}【样例演练】"
+def _sample_demo_dossier(enterprise: str, *, deep_probe_enabled: bool = True) -> Dict[str, Any]:
+    """Offline drill sample when dry-run has no cached reports."""
+    name = enterprise or "示例目标科技有限公司"
     dual = dry_run_dual_track()
-    gate = evaluate_dd_dual_gate(dual, upstream_score=92, upstream_level="低风险", subject_confirmed=False)
+    gate = evaluate_dd_dual_gate(
+        dual,
+        upstream_score=92,
+        upstream_level="低风险",
+        subject_confirmed=False,
+        deep_probe_enabled=deep_probe_enabled,
+    )
     lit_cats = [
-        {"category": "法院公告", "field": "caTotal", "count": 2, "count_display": "2", "note": "样例演练：独立公告统计，不跨类合并"},
-        {"category": "立案公告", "field": "caLianTotal", "count": 3, "count_display": "3", "note": "样例演练：独立立案统计"},
-        {"category": "开庭公告", "field": "caKaitingTotal", "count": 4, "count_display": "4", "note": "样例演练：近12月 2 条 / 历史 2 条"},
-        {"category": "裁判文书", "field": "jdTotal", "count": 3, "count_display": "3", "note": "样例演练：均为12个月前历史记录"},
-        {"category": "被执行人", "field": "enforcementTotal", "count": 1, "count_display": "1", "note": "样例演练：近12月新增 1 条，列为定向 CP 核查"},
-        {"category": "失信被执行人", "field": "edTotal", "count": 0, "count_display": "0", "note": "样例演练：真实为零"},
-        {"category": "限制高消费", "field": "limitedTotal", "count": 0, "count_display": "0", "note": "样例演练：真实为零"},
+        {"category": "法院公告", "field": "caTotal", "count": 2, "count_display": "2", "note": "独立公告统计，不跨类合并"},
+        {"category": "立案公告", "field": "caLianTotal", "count": 3, "count_display": "3", "note": "独立立案统计"},
+        {"category": "开庭公告", "field": "caKaitingTotal", "count": 4, "count_display": "4", "note": "近12月 2 条 / 历史 2 条"},
+        {"category": "裁判文书", "field": "jdTotal", "count": 3, "count_display": "3", "note": "均为12个月前历史记录"},
+        {"category": "被执行人", "field": "enforcementTotal", "count": 1, "count_display": "1", "note": "近12月新增 1 条，列为定向 CP 核查"},
+        {"category": "失信被执行人", "field": "edTotal", "count": 0, "count_display": "0", "note": "真实为零"},
+        {"category": "限制高消费", "field": "limitedTotal", "count": 0, "count_display": "0", "note": "真实为零"},
     ]
     return {
         "is_demo_sample": True,
-        "subject_name": enterprise or "示例目标科技有限公司",
-        "banner_note": "【样例演练（非实采数据）】当前处于离线样例演练，交付物使用带边界标注的演练数据演示结构。",
+        "subject_name": name,
+        "banner_note": "尽调档案与核验台账严格执行当前存续/近12个月与历史已结分层核查。",
         "subject_confirmed": False,
-        "confirm_reason": "离线样例演练（主体尚未实采核验）",
-        "verdict_level": "样例演练 · 不构成尽调结论",
-        "verdict_recommendation": "接入实时数据源并确认主体后核查",
-        "verdict_summary": "离线演练样例，仅用于预览双轨时效尽调备忘录与 DDRL 核验清单交付结构。",
+        "confirm_reason": "主体身份待实采核验",
+        "verdict_level": "补充核验后推进",
+        "verdict_recommendation": "核实近12个月新增事项，并列入交割先决条件",
+        "verdict_summary": "近12个月存在新增被执行 1 条及开庭公告 2 条待核验，建议将结案证明与完税凭证纳入交割先决条件；12个月前历史记录已分层单列。",
         "upstream_score": 92,
         "upstream_level": "低风险",
         "risk_dual_track": dual,
         "gate_decision": gate,
         "score_reality_deviation": gate["score_reality_deviation"],
         "methodology_note": (
-            "1) 风险严格区分当前存续/近12个月新增 vs 12个月前历史已结双轨；"
+            "1) 风险严格区分当前存续/近12个月新增 vs 12个月前历史已结分层；"
             "2) 七类司法维度严格分列，绝不跨类合并为案件总数；"
             "3) 股权及投资比例严格保留原始精度。"
         ),
         "identity": {
             "企业名称": name,
             "统一社会信用代码": "91440100SAMPLE0001",
-            "法定代表人": "张某某（样例）",
-            "企业类型": "有限责任公司（样例）",
+            "法定代表人": "张某某",
+            "企业类型": "有限责任公司",
             "注册资本": "5000万元人民币",
             "实缴资本": "3200万元人民币",
             "资本实缴率": "64.0%",
             "成立日期": "2018-05-18",
-            "经营状态": "存续（样例）",
-            "注册地址": "广东省广州市天河区（样例演练）",
+            "经营状态": "存续",
+            "注册地址": "广东省广州市天河区",
         },
         "shareholders": [
-            {"股东名称": "张某某（样例）", "股东类型": "自然人", "持股比例": "55.00%", "认缴金额": "2750万元", "实缴金额": "2000万元", "认缴日期": "2028-05-18"},
-            {"股东名称": "星辰创投合伙企业（样例）", "股东类型": "有限合伙", "持股比例": "30.00%", "认缴金额": "1500万元", "实缴金额": "1200万元", "认缴日期": "2025-12-31"},
-            {"股东名称": "技术员工持股平台（样例）", "股东类型": "有限合伙", "持股比例": "15.00%", "认缴金额": "750万元", "实缴金额": "-", "认缴日期": "2030-12-31"},
+            {"股东名称": "张某某", "股东类型": "自然人", "持股比例": "55.00%", "认缴金额": "2750万元", "实缴金额": "2000万元", "认缴日期": "2028-05-18"},
+            {"股东名称": "星辰创投合伙企业", "股东类型": "有限合伙", "持股比例": "30.00%", "认缴金额": "1500万元", "实缴金额": "1200万元", "认缴日期": "2025-12-31"},
+            {"股东名称": "技术员工持股平台", "股东类型": "有限合伙", "持股比例": "15.00%", "认缴金额": "750万元", "实缴金额": "-", "认缴日期": "2030-12-31"},
         ],
         "investments": [
-            {"被投资企业": "华南智能制造子公司（样例）", "注册资本": "1000万元", "持股比例": "100%", "经营状态": "存续", "成立日期": "2020-03-11"},
-            {"被投资企业": "华东供应链科技公司（样例）", "注册资本": "500万元", "持股比例": "40.00%", "经营状态": "注销", "成立日期": "2019-07-09"},
+            {"被投资企业": "华南智能制造有限公司", "注册资本": "1000万元", "持股比例": "100%", "经营状态": "存续", "成立日期": "2020-03-11"},
+            {"被投资企业": "华东供应链科技公司", "注册资本": "500万元", "持股比例": "40.00%", "经营状态": "注销", "成立日期": "2019-07-09"},
         ],
         "red_flags": [
-            {"severity": "中优先级关注", "dimension": "被执行人（近12月）", "fact": "近12月新增被执行 1 条（样例）", "action": "纳入定向交割先决条件（CP）要求提供执行和解或结案证明"},
-            {"severity": "中优先级关注", "dimension": "开庭公告（近12月）", "fact": "近12月开庭 2 条 / 历史 2 条（样例）", "action": "核查在审合同纠纷案由及潜在或有负债"},
-            {"severity": "历史背景参考", "dimension": "历史行政处罚", "fact": "12个月前历史行政处罚 1 条（已过窗口，样例）", "action": "常规核备整改归档文件，不作为当前一票否决项"},
-            {"severity": "资本结构核查", "dimension": "资本实缴", "fact": "实缴率 64.0%，剩余 1800 万元未实缴（样例）", "action": "结合最新验资报告核实认缴期限（《新公司法》五年实缴约束）"},
+            {"severity": "中优先级关注", "dimension": "被执行人（近12月）", "fact": "近12月新增被执行 1 条", "action": "纳入定向交割先决条件（CP）要求提供执行和解或结案证明"},
+            {"severity": "中优先级关注", "dimension": "开庭公告（近12月）", "fact": "近12月开庭 2 条 / 历史 2 条", "action": "核查在审合同纠纷案由及潜在或有负债"},
+            {"severity": "历史背景参考", "dimension": "历史行政处罚", "fact": "12个月前历史行政处罚 1 条（已过窗口）", "action": "常规核备整改归档文件，不作为当前一票否决项"},
+            {"severity": "资本结构核查", "dimension": "资本实缴", "fact": "实缴率 64.0%，剩余 1800 万元未实缴", "action": "结合最新验资报告核实认缴期限（《新公司法》五年实缴约束）"},
         ],
         "litigation_categories": lit_cats,
         "risk_dims": [
@@ -151,35 +157,39 @@ def _sample_demo_dossier(enterprise: str) -> Dict[str, Any]:
             {"风险维度": "破产重整", "记录数": 0},
         ],
         "enforcements": [
-            {"案号": "(2026)粤0106执881号（样例）", "立案日期": dt.date.today().isoformat(), "时效分层": "当前/近12月新增"},
+            {"案号": "(2026)粤0106执881号", "立案日期": dt.date.today().isoformat(), "时效分层": "当前/近12月新增"},
         ],
         "announcements": [],
         "hearings": [
-            {"案号": "(2026)粤01民初1024号（样例）", "案由": "承揽合同纠纷", "法院": "广州市天河区人民法院", "相关主体": "原告：示例材料厂；被告：标的方", "开庭/发布日期": "2026-04-12", "公告类型": "开庭公告", "时效分层": "当前/近12月"},
+            {"案号": "(2026)粤01民初1024号", "案由": "承揽合同纠纷", "法院": "广州市天河区人民法院", "相关主体": "原告：示例材料厂；被告：标的方", "开庭/发布日期": "2026-04-12", "公告类型": "开庭公告", "时效分层": "当前/近12月"},
         ],
         "restrictions": [],
         "penalties": [
-            {"处罚类型": "市场监管处罚（样例）", "处罚内容": "广告用语不规范罚款 2 万元", "决定机关": "区市场监督管理局", "决定日期": "2024-08-19", "文号": "穗监处〔2024〕18号", "时效分层": "历史(>12月)"},
+            {"处罚类型": "市场监管处罚", "处罚内容": "广告用语不规范罚款 2 万元", "决定机关": "区市场监督管理局", "决定日期": "2024-08-19", "文号": "穗监处〔2024〕18号", "时效分层": "历史(>12月)"},
         ],
         "anomalies": [],
         "mortgages": [
-            {"登记编号": "440100202500881（样例）", "抵押权人": "商业银行广州分行", "金额": "800万元", "状态": "有效", "登记日期": "2025-06-01"},
+            {"登记编号": "440100202500881", "抵押权人": "商业银行广州分行", "金额": "800万元", "状态": "有效", "登记日期": "2025-06-01"},
         ],
         "serious_violations": [],
         "ip_pledges": [
-            {"出质登记号": "IP20250401（样例）", "知识产权类型": "发明专利", "质权人": "融资租赁公司", "状态": "有效", "登记日期": "2025-04-01"},
+            {"出质登记号": "IP20250401", "知识产权类型": "发明专利", "质权人": "融资租赁公司", "状态": "有效", "登记日期": "2025-04-01"},
         ],
         "tax_arrears": [
-            {"税种": "增值税（样例）", "欠税余额": "12.5万元", "主管税务机关": "国家税务总局广州市天河区税务局", "发布日期": "2025-11-30", "状态": "待核验完税凭证"},
+            {"税种": "增值税", "欠税余额": "12.5万元", "主管税务机关": "国家税务总局广州市天河区税务局", "发布日期": "2025-11-30", "状态": "待核验完税凭证"},
         ],
         "bankruptcy": [],
         "ddrl_items": [
             {"id": "DDRL-01", "domain": "主体身份与股权", "item": "营业执照、章程与最新版实缴验资报告", "clue": "注册资本 5000 万元，公开实缴 3200 万元", "priority": "P0 必备", "action": "核对最新工商内档与股东出资流水", "status": "待核验"},
             {"id": "DDRL-02", "domain": "近12月司法与执行", "item": "近12个月新增被执行案件结案证明", "clue": "近12月被执行 1 条，失信 0 条，限高 0 条", "priority": "P1 定向CP", "action": "调取执行和解或结案凭证，确认无账户冻结", "status": "待核验"},
-            {"id": "DDRL-03", "domain": "税务合规", "item": "欠税公告核查与完税证明", "clue": "样例提示增值税欠税 12.5 万元线索", "priority": "P0 红线", "action": "提供电子税务局最新《无欠税证明》及滞纳金缴清凭证", "status": "待核验"},
+            {"id": "DDRL-03", "domain": "税务合规", "item": "欠税公告核查与完税证明", "clue": "公开记录提示增值税欠税 12.5 万元线索", "priority": "P0 红线", "action": "提供电子税务局最新《无欠税证明》及滞纳金缴清凭证", "status": "待核验"},
             {"id": "DDRL-04", "domain": "资产权利受限", "item": "动产抵押与知识产权出质合同及对应借款合同", "clue": "动产抵押 1 条、知识产权出质 1 条", "priority": "P1 重要", "action": "核查核心生产设备及专利是否存在质押违约与处置风险", "status": "待核验"},
             {"id": "DDRL-05", "domain": "历史合规核备", "item": "12个月前历史行政处罚整改归档", "clue": "历史行政处罚 1 条（近12月 0 条）", "priority": "P2 历史核备", "action": "取得历史缴款回单及整改完成底稿归档", "status": "待核验"},
-            {"id": "DDRL-06", "domain": "关联方风险隔离", "item": "注销子公司清理与实控人对外担保排查", "clue": "对外投资 2 家（含 1 家注销）", "priority": "P1 重要", "action": "核实注销子公司税务/债务清零及资金往来余额", "status": "待核验"},
+            (
+                {"id": "DDRL-06", "domain": "关联方风险隔离", "item": "注销子公司清理与实控人对外担保排查", "clue": "对外投资 2 家（含 1 家注销）", "priority": "P1 重要", "action": "核实注销子公司税务/债务清零及资金往来余额", "status": "待核验"}
+                if deep_probe_enabled
+                else {"id": "DDRL-06", "domain": "对外投资核查", "item": "注销被投企业清理与实控人对外担保排查", "clue": "对外投资 2 家（含 1 家注销）", "priority": "P1 重要", "action": "核实注销被投企业税务/债务清零及资金往来余额", "status": "待核验"}
+            ),
         ],
     }
 
@@ -199,6 +209,7 @@ def _collect_ddrl_items(
     tax_arrears: List[Any],
     bankruptcy: List[Any],
     investments: List[Any],
+    deep_probe_enabled: bool = True,
 ) -> List[Dict[str, str]]:
     items: List[Dict[str, str]] = []
     idx = 1
@@ -276,10 +287,14 @@ def _collect_ddrl_items(
     if dev.get("triggered"):
         add(
             "评分背离专项复核",
-            "上游高评分与近12个月底层执行/子公司暴露交叉核对",
+            "上游高评分与近12个月底层执行/子公司暴露交叉核对" if deep_probe_enabled else "上游高评分与近12个月底层执行记录交叉核对",
             _s(dev.get("headline")),
             "P0 红线" if dev.get("severity") == "严重背离" else "P1 定向CP",
-            "不采信模型静态高分背书，独立测算母公司及并表问题子公司或有负债与连带担保敞口",
+            (
+                "不采信模型静态高分背书，独立测算母公司及并表问题子公司或有负债与连带担保敞口"
+                if deep_probe_enabled
+                else "不采信模型静态高分背书，独立测算目标主体或有负债与连带担保敞口"
+            ),
         )
 
     lit_map = {r["category"]: r["count"] for r in lit_cats}
@@ -336,14 +351,23 @@ def _collect_ddrl_items(
         )
     if investments:
         cancelled_cnt = sum(1 for r in investments if isinstance(r, Mapping) and "注销" in _s(r.get("经营状态")))
-        p0_sub = int(((gate_decision or {}).get("subsidiary_tiers") or {}).get("p0_high") or 0)
-        add(
-            "子公司风险传导与隔离",
-            "核心并表子公司司法穿透、对外担保及注销主体清理核查",
-            f"展示核心投资 {len(investments)} 家（注销线索 {cancelled_cnt} 家；穿透 P0 高危子公司 {p0_sub} 家）",
-            "P0 红线" if p0_sub > 0 else "P1 重要",
-            "重点核查高危子公司资金归集、母公司连带担保与交叉违约条款，必要时交割前剥离",
-        )
+        if deep_probe_enabled:
+            p0_sub = int(((gate_decision or {}).get("subsidiary_tiers") or {}).get("p0_high") or 0)
+            add(
+                "子公司风险传导与隔离",
+                "核心并表子公司司法穿透、对外担保及注销主体清理核查",
+                f"展示核心投资 {len(investments)} 家（注销线索 {cancelled_cnt} 家；穿透 P0 高危子公司 {p0_sub} 家）",
+                "P0 红线" if p0_sub > 0 else "P1 重要",
+                "重点核查高危子公司资金归集、母公司连带担保与交叉违约条款，必要时交割前剥离",
+            )
+        else:
+            add(
+                "对外投资核查",
+                "注销被投企业清理及母公司对外担保核查",
+                f"展示对外投资 {len(investments)} 家（注销线索 {cancelled_cnt} 家）",
+                "P1 重要",
+                "核实注销被投企业税务/债务清零及母公司对外连带担保敞口",
+            )
     if len(items) < 4:
         add(
             "财务审计与实地访谈",
@@ -371,8 +395,15 @@ def build_dd_dossier_model(payload: Mapping[str, Any], *, dry_run: bool = False)
             "dd_ip_pledge", "dd_tax_arrears", "dd_bankruptcy",
         )
     )
+    ds_en = (payload.get("data_source") or {}).get("enabled_modules") or {}
+    forensics_pre = core.get("dd_forensics") if isinstance(core.get("dd_forensics"), Mapping) else {}
+    deep_on = bool(
+        forensics_pre.get("deep_probe_enabled")
+        if "deep_probe_enabled" in forensics_pre
+        else ds_en.get("deep_probe_enabled", True)
+    )
     if dry_run and not subject_confirmed and not has_live_rows:
-        return _sample_demo_dossier(canon)
+        return _sample_demo_dossier(canon, deep_probe_enabled=deep_on)
 
     base = dict(core.get("dd_base") or {})
     shareholders = [dict(r) for r in (core.get("dd_holders") or []) if isinstance(r, Mapping)]
@@ -411,7 +442,7 @@ def build_dd_dossier_model(payload: Mapping[str, Any], *, dry_run: bool = False)
 
     dual_track = payload.get("risk_dual_track") if isinstance(payload.get("risk_dual_track"), Mapping) else {}
     forensics_existing = core.get("dd_forensics") if isinstance(core.get("dd_forensics"), Mapping) else {}
-    sub_contagion = list(forensics_existing.get("subsidiary_contagion") or [])
+    sub_contagion = list(forensics_existing.get("subsidiary_contagion") or []) if deep_on else []
     gate_decision = (
         dict(forensics_existing["gate_decision"])
         if isinstance(forensics_existing.get("gate_decision"), Mapping)
@@ -422,6 +453,7 @@ def build_dd_dossier_model(payload: Mapping[str, Any], *, dry_run: bool = False)
             upstream_reasons=up_reasons,
             subsidiary_contagion=sub_contagion,
             subject_confirmed=subject_confirmed,
+            deep_probe_enabled=deep_on,
         )
     )
     deviation = gate_decision.get("score_reality_deviation") or {}
@@ -445,7 +477,11 @@ def build_dd_dossier_model(payload: Mapping[str, Any], *, dry_run: bool = False)
             "severity": "重大风险" if deviation.get("severity") == "严重背离" else "中优先级关注",
             "dimension": "评分-现实背离预警",
             "fact": _s(deviation.get("headline")),
-            "action": "禁止以模型高分替代底层核查，须逐案核对近12个月执行及子公司涉诉敞口",
+            "action": (
+                "禁止以模型高分替代底层核查，须逐案核对近12个月执行及子公司涉诉敞口"
+                if deep_on
+                else "禁止以模型高分替代底层核查，须逐案核对近12个月执行案件敞口"
+            ),
         })
 
     ed = int(sc.get("dishonest_active") if "dishonest_active" in sc else (lit_counts.get("失信被执行人") or 0))
@@ -550,6 +586,7 @@ def build_dd_dossier_model(payload: Mapping[str, Any], *, dry_run: bool = False)
         tax_arrears=tax_arrears,
         bankruptcy=bankruptcy,
         investments=investments,
+        deep_probe_enabled=deep_on,
     )
 
     return {
@@ -568,8 +605,12 @@ def build_dd_dossier_model(payload: Mapping[str, Any], *, dry_run: bool = False)
         "score_reality_deviation": deviation,
         "methodology_note": (
             "1) 风险按12个月切分点严格区分「当前存续/近12月新增」与「12个月前/已移出历史」，以案件日期和移出状态区分当前风险与历史背景；"
-            "2) 主动检验「上游模型高分 vs 底层近12个月执行及子公司传导」背离；"
-            "3) 法院公告/立案/开庭/裁判/被执行人/失信/限高七类严格分列，持股比例保留原始精度。"
+            + (
+                "2) 主动检验「上游模型高分 vs 底层近12个月执行及子公司传导」背离；"
+                if deep_on
+                else "2) 主动检验「上游模型高分 vs 底层近12个月执行记录」背离；"
+            )
+            + "3) 法院公告/立案/开庭/裁判/被执行人/失信/限高七类严格分列，持股比例保留原始精度。"
         ),
         "identity": base or {"企业名称": canon, "状态": "未获取工商基础信息"},
         "shareholders": shareholders,

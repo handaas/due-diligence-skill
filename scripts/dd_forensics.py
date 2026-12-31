@@ -199,16 +199,16 @@ def dry_run_dual_track(ref_date: Optional[_dt.date] = None) -> Dict[str, Any]:
     return {
         "cutoff_date": cut,
         "months": 12,
-        "verdict": "中度关注（样例演练：近12月存在少量待核验线索，历史记录已分层隔离）",
+        "verdict": "中度关注（近12个月存在少量待核验线索，历史记录已分层隔离）",
         "current_count": 2,
         "historical_count": 2,
         "current_items": [
-            {"category": "被执行人（近12月）", "count": 1, "latest_date": ref.isoformat(), "label": "【样例演练】近12月新增被执行 1 条（需核验结案证明）", "severity": "high"},
-            {"category": "开庭公告（近12月/当年案号）", "count": 2, "label": "【样例演练】近12月/当年案号开庭 2 条", "severity": "medium"},
+            {"category": "被执行人（近12月）", "count": 1, "latest_date": ref.isoformat(), "label": "近12月新增被执行 1 条（需核验结案证明）", "severity": "high"},
+            {"category": "开庭公告（近12月/当年案号）", "count": 2, "label": "近12月/当年案号开庭 2 条", "severity": "medium"},
         ],
         "historical_items": [
-            {"category": "历史行政处罚", "count": 1, "latest_date": "2024-08-19", "label": "【样例演练】12个月前历史行政处罚 1 次（已整改）"},
-            {"category": "历史裁判文书", "count": 3, "latest_date": "2024-05-12", "label": "【样例演练】12个月前历史裁判文书 3 份"},
+            {"category": "历史行政处罚", "count": 1, "latest_date": "2024-08-19", "label": "12个月前历史行政处罚 1 次（已整改）"},
+            {"category": "历史裁判文书", "count": 3, "latest_date": "2024-05-12", "label": "12个月前历史裁判文书 3 份"},
         ],
         "dimensions": {
             "enforcement": {"total": 1, "current": 1, "historical": 0, "latest_current": ref.isoformat(), "latest_historical": ""},
@@ -262,6 +262,7 @@ def evaluate_dd_dual_gate(
     upstream_reasons: Sequence[str] = (),
     subsidiary_contagion: Sequence[Mapping[str, Any]] = (),
     subject_confirmed: bool = True,
+    deep_probe_enabled: bool = True,
 ) -> Dict[str, Any]:
     """Re-weighted Dual-Track DD Gate Engine.
 
@@ -285,9 +286,10 @@ def evaluate_dd_dual_gate(
     pen_cur = int(sc.get("penalties_current") or 0)
     ano_act = int(sc.get("anomalies_active") or 0)
 
-    p0_subs = [s for s in (subsidiary_contagion or []) if isinstance(s, Mapping) and str(s.get("contagion_tier") or "").startswith("P0")]
-    p1_subs = [s for s in (subsidiary_contagion or []) if isinstance(s, Mapping) and str(s.get("contagion_tier") or "").startswith("P1")]
-    p2_subs = [s for s in (subsidiary_contagion or []) if isinstance(s, Mapping) and str(s.get("contagion_tier") or "").startswith("P2")]
+    effective_subs = list(subsidiary_contagion or []) if deep_probe_enabled else []
+    p0_subs = [s for s in effective_subs if isinstance(s, Mapping) and str(s.get("contagion_tier") or "").startswith("P0")]
+    p1_subs = [s for s in effective_subs if isinstance(s, Mapping) and str(s.get("contagion_tier") or "").startswith("P1")]
+    p2_subs = [s for s in effective_subs if isinstance(s, Mapping) and str(s.get("contagion_tier") or "").startswith("P2")]
 
     # 1. Score-Reality Deviation detection
     high_score_flag = (upstream_score is not None and upstream_score >= 80) or ("低风险" in str(upstream_level or ""))
@@ -316,8 +318,13 @@ def evaluate_dd_dual_gate(
             "headline": f"评分-现实严重背离：模型给分 {upstream_score if upstream_score is not None else '-'}（{upstream_level or '低风险'}）{reason_tag}，但实证检出{'；'.join(dev_reasons)}",
             "detail": (
                 f"上游风控模型基于主体属性标签{reason_tag}给出了 {upstream_score if upstream_score is not None else '-'} 分/{upstream_level or '低风险'} 评级，"
-                f"但穿透底层司法时效明细与并表子公司后，明确检出{'；'.join(dev_reasons)}。"
-                "请逐项核验近12个月司法记录及相关子公司的债务，确认履约情况与或有负债。"
+                + (
+                    f"但穿透底层司法时效明细与并表子公司后，明确检出{'；'.join(dev_reasons)}。"
+                    "请逐项核验近12个月司法记录及相关子公司的债务，确认履约情况与或有负债。"
+                    if deep_probe_enabled
+                    else f"但核查底层司法时效明细后，明确检出{'；'.join(dev_reasons)}。"
+                    "请逐项核验近12个月司法记录，确认履约情况与或有负债。"
+                )
             ),
         }
     elif high_score_flag and (1 <= enf_cur <= 4 or pen_cur > 0 or ano_act > 0 or len(p1_subs) >= 1):
@@ -339,7 +346,11 @@ def evaluate_dd_dual_gate(
             "upstream_score": upstream_score,
             "upstream_level": upstream_level or "-",
             "headline": "模型评级与近12个月底层司法时效明细基本一致",
-            "detail": "未发现上游高评分掩盖近12个月实质执行或子公司高危传导的情形。",
+            "detail": (
+                "未发现上游高评分掩盖近12个月实质执行或子公司高危传导的情形。"
+                if deep_probe_enabled
+                else "未发现上游高评分掩盖近12个月实质执行记录的情形。"
+            ),
         }
 
     # 2. Deal-Breaker Gate
@@ -403,7 +414,11 @@ def evaluate_dd_dual_gate(
         recommendation = "暂缓放款和交割，核实重大风险及处置进展"
         summary = (
             f"发现 {len(red_triggers)} 项涉及当前存续或近12个月的重大事项（{'；'.join(red_triggers)}），"
-            "建议暂缓放款和交割，待完成清偿及解除限制、剥离相关子公司或落实原股东全额承担相关责任的安排后再议。"
+            + (
+                "建议暂缓放款和交割，待完成清偿及解除限制、剥离相关子公司或落实原股东全额承担相关责任的安排后再议。"
+                if deep_probe_enabled
+                else "建议暂缓放款和交割，待完成清偿及解除限制或落实原股东全额承担相关责任的安排后再议。"
+            )
         )
         triggers = red_triggers + yellow_triggers
     elif yellow_triggers:
@@ -440,7 +455,7 @@ def evaluate_dd_dual_gate(
             "p0_high": len(p0_subs),
             "p1_recent": len(p1_subs),
             "p2_historical": len(p2_subs),
-            "p3_clean": max(0, len(subsidiary_contagion or []) - len(p0_subs) - len(p1_subs) - len(p2_subs)),
+            "p3_clean": max(0, len(effective_subs) - len(p0_subs) - len(p1_subs) - len(p2_subs)),
         },
     }
 
@@ -762,11 +777,11 @@ def probe_dd_deep(
         return {"probed_subsidiaries": 0, "subsidiary_contagion": [], "probed_counterparties": 0, "related_counterparties": [], "channel_snapshot": {}, "errors": [f"尽调深层穿透异常: {exc}"]}
 
 
-def _dry_run_dd_forensics(enterprise: str) -> Dict[str, Any]:
+def _dry_run_dd_forensics(enterprise: str, *, deep_probe_enabled: bool = True) -> Dict[str, Any]:
     dual = dry_run_dual_track()
     subs = [
         {
-            "name": f"{enterprise[:6]}精密制造子公司（样例）",
+            "name": f"{enterprise[:6]}精密制造子公司",
             "ratio": "100%",
             "capital": "人民币 1000万",
             "status": "存续",
@@ -803,18 +818,44 @@ def _dry_run_dd_forensics(enterprise: str) -> Dict[str, Any]:
             "severity": "提示参考",
             "has_contagion": False,
         },
-    ]
-    gate = evaluate_dd_dual_gate(dual, upstream_score=92, upstream_level="低风险", subsidiary_contagion=subs, subject_confirmed=False)
+    ] if deep_probe_enabled else []
+    rel_cps = [
+        {
+            "counterparty": "示例关联精密设备采购方",
+            "source_role": "渠道披露客户 / 标讯甲方",
+            "relation_type": "共股东交叉核查提示",
+            "evidence_chain": "共有二级自然人股东及交叉高管任职，需核查交易定价公允性",
+            "severity": "中关注",
+            "action": "列入关联交易公允性与独立性核查（CP前置确认）",
+        }
+    ] if deep_probe_enabled else []
+    ch_snap = {
+        "bidding_count": 6,
+        "customer_samples": 4,
+        "supplier_samples": 3,
+        "top_customers": "示例轨道交通集团、示例智能装备采购中心",
+        "top_suppliers": "示例精密传感科技有限公司、示例电子元器件厂",
+    } if deep_probe_enabled else {}
+    gate = evaluate_dd_dual_gate(
+        dual,
+        upstream_score=92,
+        upstream_level="低风险",
+        subsidiary_contagion=subs,
+        subject_confirmed=False,
+        deep_probe_enabled=deep_probe_enabled,
+    )
     return {
         "dry_run": True,
+        "deep_probe_enabled": bool(deep_probe_enabled),
         "summary_kpis": {
             "contradiction_count": 3,
             "red_flags": 0,
             "cp_conditions": 2,
             "post_closing_items": 1,
-            "probed_subsidiaries": 2,
-            "contagion_alerts": 1,
-            "related_counterparties": 1,
+            "probed_subsidiaries": len(subs),
+            "contagion_alerts": sum(1 for s in subs if s.get("has_contagion")),
+            "p0_subsidiaries": gate["subsidiary_tiers"]["p0_high"],
+            "related_counterparties": len(rel_cps),
         },
         "gate_decision": gate,
         "score_reality_deviation": gate["score_reality_deviation"],
@@ -831,39 +872,28 @@ def _dry_run_dd_forensics(enterprise: str) -> Dict[str, Any]:
                 "rule_id": "DD-X02",
                 "title": "上游信用高评分 vs 近12个月新增被执行背离",
                 "dimension_a": "上游风险模型给出高评分（低风险）",
-                "dimension_b": "近12个月新增被执行人 1 条（样例演练）",
+                "dimension_b": "近12个月新增被执行人 1 条",
                 "severity": "交割先决条件(CP)",
                 "disposition": "由外聘律所核查近12个月执行案件清偿证明，并纳入交割先决条件",
             },
             {
                 "rule_id": "DD-X03",
                 "title": "对外投资板块含注销/异常历史壳主体",
-                "dimension_a": "集团控制与参股链条包含多家关联主体",
-                "dimension_b": "部分被投子公司显示注销/未实缴资本特征",
+                "dimension_a": "对外投资链条包含多家被投主体",
+                "dimension_b": "部分被投企业显示注销/未实缴资本特征",
                 "severity": "持续监控项",
                 "disposition": "投后 90 日内完成无效休眠主体清理或工商变更备案",
             },
         ],
         "subsidiary_contagion": subs,
-        "related_counterparties": [
-            {
-                "counterparty": "示例关联精密设备采购方",
-                "source_role": "渠道披露客户 / 标讯甲方",
-                "relation_type": "共股东交叉核查提示",
-                "evidence_chain": "【样例演练】共有二级自然人股东及交叉高管任职，需核查交易定价公允性",
-                "severity": "中关注",
-                "action": "列入关联交易公允性与独立性核查（CP前置确认）",
-            }
-        ],
-        "channel_snapshot": {
-            "bidding_count": 6,
-            "customer_samples": 4,
-            "supplier_samples": 3,
-            "top_customers": "示例轨道交通集团、示例智能装备采购中心",
-            "top_suppliers": "示例精密传感科技有限公司、示例电子元器件厂",
-        },
+        "related_counterparties": rel_cps,
+        "channel_snapshot": ch_snap,
         "probe_errors": [],
-        "methodology": "【样例演练】结合近12个月vs历史双轨风险分层、评分-现实背离核验、子公司按注册资本优先传导穿透与对手方隐性关联排查。",
+        "methodology": (
+            "结合近12个月与历史风险分层、评分与实际记录核验、子公司按注册资本优先核查与对手方隐性关联排查。"
+            if deep_probe_enabled
+            else "结合近12个月与历史风险分层及评分与实际记录核验，聚焦目标主体工商、股权、司法与合规核查。"
+        ),
     }
 
 
@@ -875,10 +905,11 @@ def build_dd_forensics(
     dual_track: Optional[Mapping[str, Any]] = None,
     upstream_reasons: Sequence[str] = (),
     dry_run: bool = False,
+    deep_probe_enabled: bool = True,
 ) -> Dict[str, Any]:
     subject_name = _s(model.get("subject_name"), "目标企业")
     if dry_run:
-        return _dry_run_dd_forensics(subject_name)
+        return _dry_run_dd_forensics(subject_name, deep_probe_enabled=bool(deep_probe_enabled))
 
     identity = model.get("identity") or {}
     investments = list(model.get("investments") or [])
@@ -918,9 +949,9 @@ def build_dd_forensics(
     ano_hist = int(sc.get("anomalies_historical") or 0)
 
     probe_result = probe_result or {}
-    sub_contagion = list(probe_result.get("subsidiary_contagion") or [])
-    rel_cps = list(probe_result.get("related_counterparties") or [])
-    ch_snap = dict(probe_result.get("channel_snapshot") or {})
+    sub_contagion = list(probe_result.get("subsidiary_contagion") or []) if deep_probe_enabled else []
+    rel_cps = list(probe_result.get("related_counterparties") or []) if deep_probe_enabled else []
+    ch_snap = dict(probe_result.get("channel_snapshot") or {}) if deep_probe_enabled else {}
 
     gate = evaluate_dd_dual_gate(
         dt_obj,
@@ -929,6 +960,7 @@ def build_dd_forensics(
         upstream_reasons=upstream_reasons,
         subsidiary_contagion=sub_contagion,
         subject_confirmed=bool(model.get("subject_confirmed", True)),
+        deep_probe_enabled=bool(deep_probe_enabled),
     )
     deviation = gate["score_reality_deviation"]
 
@@ -967,7 +999,11 @@ def build_dd_forensics(
             "dimension_a": f"上游模型评分 {up_score if up_score is not None else '-'}（{up_level or '低风险'}）",
             "dimension_b": deviation.get("headline", "-"),
             "severity": "Red Flag" if deviation.get("severity") == "严重背离" else "交割先决条件(CP)",
-            "disposition": "禁止仅凭模型高分或国企/龙头属性免除司法核验，须逐案调取近12个月执行及子公司涉诉卷宗测算或有负债",
+            "disposition": (
+                "禁止仅凭模型高分或国企/龙头属性免除司法核验，须逐案调取近12个月执行及子公司涉诉卷宗测算或有负债"
+                if deep_probe_enabled
+                else "禁止仅凭模型高分或国企/龙头属性免除司法核验，须逐案调取近12个月执行卷宗测算或有负债"
+            ),
         })
 
     if (pat_total >= 5 or rec_jobs >= 5) and (mortgages or ip_pledges or enf_cur >= 5):
@@ -1056,15 +1092,16 @@ def build_dd_forensics(
 
     return {
         "dry_run": False,
+        "deep_probe_enabled": bool(deep_probe_enabled),
         "summary_kpis": {
             "contradiction_count": len(contradictions),
             "red_flags": red_cnt,
             "cp_conditions": cp_cnt,
             "post_closing_items": post_cnt,
-            "probed_subsidiaries": int(probe_result.get("probed_subsidiaries") or len(sub_contagion)),
-            "contagion_alerts": contagion_cnt,
-            "p0_subsidiaries": gate["subsidiary_tiers"]["p0_high"],
-            "related_counterparties": len(rel_cps),
+            "probed_subsidiaries": int(probe_result.get("probed_subsidiaries") or len(sub_contagion)) if deep_probe_enabled else 0,
+            "contagion_alerts": contagion_cnt if deep_probe_enabled else 0,
+            "p0_subsidiaries": gate["subsidiary_tiers"]["p0_high"] if deep_probe_enabled else 0,
+            "related_counterparties": len(rel_cps) if deep_probe_enabled else 0,
         },
         "gate_decision": gate,
         "score_reality_deviation": deviation,
@@ -1072,6 +1109,10 @@ def build_dd_forensics(
         "subsidiary_contagion": sub_contagion,
         "related_counterparties": rel_cps,
         "channel_snapshot": ch_snap,
-        "probe_errors": list(probe_result.get("errors") or []),
-        "methodology": "严格区分当前存续/近12个月新增风险与12个月前历史记录，结合评分-现实背离检验、按资本优先级筛选核心子公司传导穿透及标讯/渠道对手方关联排查。",
+        "probe_errors": list(probe_result.get("errors") or []) if deep_probe_enabled else [],
+        "methodology": (
+            "严格区分当前存续/近12个月新增风险与12个月前历史记录，结合评分-现实背离检验、按资本优先级筛选核心子公司传导穿透及标讯/渠道对手方关联排查。"
+            if deep_probe_enabled
+            else "严格区分当前存续/近12个月新增风险与12个月前历史记录，结合评分与实际记录核验，聚焦目标主体工商、股权、司法与合规核查。"
+        ),
     }

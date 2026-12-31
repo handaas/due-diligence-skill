@@ -54,9 +54,18 @@ def _gate_badge_html(gate_code: str, label: str) -> str:
 def render_dd_archive_html(payload: Mapping[str, Any]) -> str:
     """Render standalone offline HTML due-diligence risk & evidence archive (zero external CDNs)."""
     core = payload.get("core_analysis") or {}
-    dry_run = bool((payload.get("data_source") or {}).get("dry_run"))
+    ds = payload.get("data_source") or {}
+    ds_enabled = ds.get("enabled_modules") or {}
+    dry_run = bool(ds.get("dry_run"))
     model = core.get("dd_dossier") or build_dd_dossier_model(payload, dry_run=dry_run)
-    forensics = core.get("dd_forensics") or build_dd_forensics(model, report=payload, dry_run=dry_run)
+    forensics = core.get("dd_forensics")
+    deep_on_pre = bool(
+        forensics.get("deep_probe_enabled")
+        if isinstance(forensics, Mapping) and "deep_probe_enabled" in forensics
+        else ds_enabled.get("deep_probe_enabled", True)
+    )
+    if not isinstance(forensics, Mapping):
+        forensics = build_dd_forensics(model, report=payload, dry_run=dry_run, deep_probe_enabled=deep_on_pre)
     dual = payload.get("risk_dual_track") or model.get("risk_dual_track") or {}
     gate = forensics.get("gate_decision") or model.get("gate_decision") or {}
     deviation = forensics.get("score_reality_deviation") or gate.get("score_reality_deviation") or {}

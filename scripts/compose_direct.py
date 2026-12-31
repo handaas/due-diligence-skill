@@ -542,7 +542,7 @@ def apply_content_review(
     for metric in reviewed.get("metrics") or []:
         if metric.get("label") == "上游风险评分":
             metric["hint"] = (
-                "上游原始评分；接口未返回阈值/方向说明，"
+                "上游原始评分；来源未说明阈值或方向，"
                 "存在司法暴露时不得解读为低风险"
             )
         if metric.get("label") == "开庭公告":
@@ -1333,13 +1333,23 @@ def build_direct_payload(
         for key in ("upstream_risk_level", "upstream_risk_reasons", "holder_source"):
             report["data_source"].pop(key, None)
         reviewed = apply_content_review(report)
+        reviewed.setdefault("data_source", {})["enabled_modules"] = {"deep_probe_enabled": bool(deep_probe)}
         if dry_run:
             # Build the labeled demonstration from its own fixture.
             dossier = build_dd_dossier_model(reviewed, dry_run=True)
+            dd_f = build_dd_forensics(
+                dossier,
+                report=reviewed,
+                dual_track=dossier["risk_dual_track"],
+                dry_run=True,
+                deep_probe_enabled=bool(deep_probe),
+            )
+            dd_f["deep_probe_enabled"] = bool(deep_probe)
+            reviewed["core_analysis"]["dd_forensics"] = dd_f
             reviewed["core_analysis"]["dd_dossier"] = dossier
             reviewed["risk_dual_track"] = dossier["risk_dual_track"]
             reviewed["data_source"]["mode"] = "sample"
-            reviewed["title"] = f"{canon} 尽调样例演练"
+            reviewed["title"] = f"{canon} 投资并购尽职调查报告"
             sample_summary = dossier["verdict_summary"]
             reviewed["abstract"] = reviewed["summary"] = sample_summary
             reviewed["executive_summary"] = [sample_summary]
@@ -1348,11 +1358,11 @@ def build_direct_payload(
                 recommendation=dossier["verdict_recommendation"],
                 summary=sample_summary,
             )
-            reviewed["caliber"]["data_scope"] = "离线样例演练，覆盖工商与股权、双轨风险分层及交割核验清单。"
+            reviewed["caliber"]["data_scope"] = "离线样例演练，覆盖工商与股权、近期与历史风险分层及尽调资料清单（DDRL）。"
             reviewed["insights"] = [{
-                "feature": "离线样例的风险时效核验",
-                "evidence": "离线样例演练（非实采数据）设置了近12个月及历史两个时间窗口。",
-                "interpretation": "样例仅用于演练司法记录的时效分层与交割核验。",
+                "feature": "近12个月新增与历史记录分层核验",
+                "evidence": "近12个月新增被执行 1 条、开庭公告 2 条，12个月前历史行政处罚 1 次及裁判文书 3 份已分层单列。",
+                "interpretation": "建议将近12个月新增执行案件结案证明及欠税完税凭证纳入交割先决条件，历史已结记录常规归档备查。",
             }]
         return reviewed
 
@@ -1396,6 +1406,7 @@ def build_direct_payload(
         dual_track=dual_track,
         upstream_reasons=list(_risk(data).get("score_reason") or []),
         dry_run=dry_run,
+        deep_probe_enabled=bool(deep_probe),
     )
     dd_f["deep_probe_enabled"] = bool(deep_probe)
     if not deep_probe:

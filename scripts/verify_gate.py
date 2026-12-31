@@ -25,6 +25,21 @@ from report_layout_flow import has_ordered_insight_copy
 _VISIBLE_MCP_RE = re.compile(r"(?:\bMCP\b|[a-z]+(?:-[a-z]+)*-mcp-server)", re.I)
 
 
+def _find_matches(rx: re.Pattern[str], text: str) -> List[str]:
+    if not text:
+        return []
+    hits: List[str] = []
+    for m in rx.finditer(text):
+        s = max(0, m.start() - 10)
+        e = min(len(text), m.end() + 12)
+        frag = " ".join(text[s:e].split())
+        if frag not in hits:
+            hits.append(frag)
+        if len(hits) >= 4:
+            break
+    return hits
+
+
 def _find_visible_mcp_leaks(text: str) -> List[str]:
     if not text or "mcp" not in text.lower():
         return []
@@ -43,8 +58,30 @@ def _find_visible_mcp_leaks(text: str) -> List[str]:
 _VISIBLE_SKILL_META_RE = re.compile(
     r"(?:智能模式识别|当前自动启用|自动路由依据|识别依据：自动识别"
     r"|\b[a-z]+(?:-[a-z]+)+-skill\b|本\s*Skill|专项\s*Skill"
-    r"|--max-pages|--deep-probe|--sweep-top|china-geo\.json|无外链\s*CDN|回归审查工具)",
+    r"|--max-pages|--deep-probe|--sweep-top|china-geo\.json|无外链\s*CDN|回归审查工具"
+    r"|公开接口(?:返回|不返回|不覆盖|原始)|接口返回|上游接口|未调用[^\n，。；]{0,16}接口"
+    r"|扩展接口|静态接口记录|登记接口返回|名录接口|接口未返回)",
     re.I,
+)
+
+_DRY_BODY_BADGE_RE = re.compile(
+    r"(?:【样例(?:演练)?[^】]*】|[（(]样例(?:演练|数据|演示)?[）)]|[（(]离线样例[^）)]*[）)]|\[样例\]|样例演练：|样例提示)"
+)
+
+_DISABLED_DEEP_PHRASES = (
+    "子公司风险核查",
+    "子公司活跃传导",
+    "子公司风险传导",
+    "核心子公司风险传导",
+    "核心被投子公司",
+    "重点子公司风险",
+    "并表子公司",
+    "关联方调查",
+    "对手方隐性关联",
+    "隐性关联客商",
+    "隐性关联对手方",
+    "标讯/渠道对手方",
+    "未开启穿透",
 )
 
 
@@ -116,6 +153,104 @@ def _find_visible_tier_leaks(text: str) -> List[str]:
         if len(hits) >= 4:
             break
     return hits
+
+
+def _mask_raw_dd_titles(text: str, data: Dict[str, Any]) -> str:
+    """Mask verbatim upstream entity/investment/case titles before disabled-module scans."""
+    if not text or not data:
+        return text
+    core = data.get("core_analysis") or {}
+    dos = core.get("dd_dossier") if isinstance(core.get("dd_dossier"), dict) else {}
+    tokens: set[str] = set()
+    for row in (dos.get("investments") or []) + (dos.get("shareholders") or []):
+        if isinstance(row, dict):
+            for k in ("被投资企业", "股东名称", "name"):
+                v = row.get(k)
+                if isinstance(v, str) and len(v.strip()) >= 4:
+                    tokens.add(v.strip())
+    for row in (dos.get("hearings") or []) + (dos.get("penalties") or []):
+        if isinstance(row, dict):
+            for k in ("案由", "处罚内容", "相关主体"):
+                v = row.get(k)
+                if isinstance(v, str) and len(v.strip()) >= 4:
+                    tokens.add(v.strip())
+    masked = text
+    for t in sorted(tokens, key=len, reverse=True):
+        if t in masked:
+            masked = masked.replace(t, " ")
+    return masked
+
+
+def _scan_json_for_body_badges(obj: Any, path: str, hits: List[str]) -> None:
+    if len(hits) >= 4:
+        return
+    if isinstance(obj, str):
+        m = _DRY_BODY_BADGE_RE.search(obj)
+        if m:
+            hits.append(f"{path}:{m.group(0)}")
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            _scan_json_for_body_badges(v, f"{path}[{i}]", hits)
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            _scan_json_for_body_badges(v, f"{path}.{k}" if path else str(k), hits)
+
+
+def _check_module_switch_and_sample_hygiene(
+    data: Dict[str, Any],
+    *,
+    scenario_mode: str,
+    docx_text: str,
+    errors: List[str],
+    checks: Dict[str, Any],
+) -> None:
+    """Enforce zero disabled-module residue and dry-run sample-vs-fact separation across deliverables."""
+    switch_errs: List[str] = []
+    sample_errs: List[str] = []
+    ds = data.get("data_source") or {}
+    core = data.get("core_analysis") or {}
+    df = core.get("dd_forensics") if isinstance(core.get("dd_forensics"), dict) else {}
+    enabled = ds.get("enabled_modules") if isinstance(ds.get("enabled_modules"), dict) else {}
+
+    # 1. Sample-vs-fact separation (enforced even when dry_run=True)
+    badge_hits: List[str] = []
+    _scan_json_for_body_badges(core, "core_analysis", badge_hits)
+    _scan_json_for_body_badges(data.get("subject"), "subject", badge_hits)
+    _scan_json_for_body_badges(data.get("verdict"), "verdict", badge_hits)
+    _scan_json_for_body_badges(data.get("risk_dual_track"), "risk_dual_track", badge_hits)
+    _scan_json_for_body_badges(ds.get("data_hygiene"), "data_hygiene", badge_hits)
+    if badge_hits:
+        sample_errs.append(f"data.json 业务记录或主体字段混入样例标签：{'；'.join(badge_hits)}")
+    if isinstance(data.get("title"), str) and ("样例演练" in data["title"] or _DRY_BODY_BADGE_RE.search(data["title"])):
+        sample_errs.append(f"data.json 报告标题混入样例演练标签：{data['title'][:40]}")
+    if docx_text:
+        hits = _find_matches(_DRY_BODY_BADGE_RE, docx_text)
+        if hits:
+            sample_errs.append(f"Word 尽调备忘录正文/表格残留演练伪业务徽章：{'；'.join(hits)}")
+
+    # 2. Disabled-module zero-residue enforcement (--no-deep-probe in standard mode)
+    deep_enabled = bool(
+        enabled.get("deep_probe_enabled")
+        if "deep_probe_enabled" in enabled
+        else df.get("deep_probe_enabled", True)
+    )
+    checks["deep_probe_enabled"] = deep_enabled
+    if scenario_mode != "ma_compare" and not deep_enabled:
+        if df.get("subsidiary_contagion"):
+            switch_errs.append("data.json 已关闭深度关联穿透（--no-deep-probe）但 dd_forensics.subsidiary_contagion 非空")
+        if df.get("related_counterparties"):
+            switch_errs.append("data.json 已关闭深度关联穿透（--no-deep-probe）但 dd_forensics.related_counterparties 非空")
+        if docx_text:
+            masked_txt = _mask_raw_dd_titles(docx_text, data)
+            hits = [p for p in _DISABLED_DEEP_PHRASES if p in masked_txt]
+            if hits:
+                switch_errs.append(f"Word 尽调备忘录已关闭深度穿透但残留子公司/对手方穿透内容：{'、'.join(hits[:5])}")
+
+    checks["module_switch_hygiene_ok"] = len(switch_errs) == 0
+    checks["sample_fact_separation_ok"] = len(sample_errs) == 0
+    for err in switch_errs + sample_errs:
+        if err not in errors:
+            errors.append(err)
 
 
 def _check_cross_file_consistency(
@@ -285,6 +420,14 @@ def verify_directory(out_dir: pathlib.Path, *, require_ai_insights: bool = False
 
     if data and d_joined:
         _check_cross_file_consistency(data, docx_text=d_joined, errors=errors, checks=checks)
+    if data:
+        _check_module_switch_and_sample_hygiene(
+            data,
+            scenario_mode=str(checks.get("scenario_mode") or "standard"),
+            docx_text=d_joined,
+            errors=errors,
+            checks=checks,
+        )
 
     # Universal V3 30-point Word (.docx) + HTML JS hard-gate (cover, font, insights, appendices, zero leaks)
     _vg_scripts_dir = str(pathlib.Path(__file__).resolve().parent)

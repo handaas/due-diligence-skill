@@ -163,6 +163,55 @@ def _clean_v2_bundle(payload: Mapping[str, Any]) -> Dict[str, Any]:
     out["schema_version"] = "v2"
     ds = out.setdefault("data_source", {})
     ds.pop("semantic_review", None)
+    core = out.get("core_analysis") if isinstance(out.get("core_analysis"), dict) else {}
+    en = ds.get("enabled_modules") if isinstance(ds.get("enabled_modules"), Mapping) else {}
+    df = core.get("dd_forensics") if isinstance(core.get("dd_forensics"), dict) else None
+    deep_on = bool(
+        en.get("deep_probe_enabled")
+        if "deep_probe_enabled" in en
+        else (df.get("deep_probe_enabled", True) if df is not None else True)
+    )
+    if not deep_on:
+        if df is not None:
+            df["deep_probe_enabled"] = False
+            df["subsidiary_contagion"] = []
+            df["related_counterparties"] = []
+            df["channel_snapshot"] = {}
+            df["probe_errors"] = []
+            df["methodology"] = "严格区分当前存续/近12个月新增风险与12个月前历史记录，结合评分与实际记录核验，聚焦目标主体工商、股权、司法与合规核查。"
+            if isinstance(df.get("contradictions"), list):
+                df["contradictions"] = [
+                    c for c in df["contradictions"]
+                    if not (isinstance(c, Mapping) and str(c.get("rule_id") or "") in ("DD-R06", "DD-R07"))
+                ]
+            if isinstance(df.get("summary_kpis"), dict):
+                df["summary_kpis"]["probed_subsidiaries"] = 0
+                df["summary_kpis"]["contagion_alerts"] = 0
+                df["summary_kpis"]["p0_subsidiaries"] = 0
+                df["summary_kpis"]["related_counterparties"] = 0
+            if isinstance(df.get("synthesized_conclusions"), list):
+                df["synthesized_conclusions"] = [
+                    c for c in df["synthesized_conclusions"]
+                    if not any(kw in str(c) for kw in ("子公司风险传导", "重点子公司风险", "隐性关联客商", "隐性关联对手方", "对手方隐性关联"))
+                ]
+        dos = core.get("dd_dossier") if isinstance(core.get("dd_dossier"), dict) else None
+        if dos is not None and isinstance(dos.get("ddrl_items"), list):
+            for item in dos["ddrl_items"]:
+                if isinstance(item, dict) and any(k in str(item.get("domain") or "") + str(item.get("item") or "") for k in ("子公司", "关联方风险隔离")):
+                    item["domain"] = "对外投资核查"
+                    item["item"] = "注销被投企业清理及母公司对外担保核查"
+                    item["clue"] = re.sub(r"[；;]\s*穿透\s*P0\s*高危子公司\s*\d+\s*家", "", str(item.get("clue") or ""))
+                    item["action"] = "核实注销被投企业税务/债务清零及母公司对外连带担保敞口"
+        if isinstance(out.get("executive_summary"), list):
+            out["executive_summary"] = [
+                x for x in out["executive_summary"]
+                if not any(kw in str(x) for kw in ("子公司风险传导", "重点子公司风险", "隐性关联客商", "隐性关联对手方", "对手方隐性关联"))
+            ]
+        if isinstance(out.get("insights"), list):
+            out["insights"] = [
+                x for x in out["insights"]
+                if not any(kw in str(x) for kw in ("子公司风险传导", "重点子公司风险", "隐性关联客商", "隐性关联对手方", "对手方隐性关联"))
+            ]
     for k in ("abstract", "summary"):
         if out.get(k):
             out[k] = sanitize_scope_copy(out[k])

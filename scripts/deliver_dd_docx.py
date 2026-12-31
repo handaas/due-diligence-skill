@@ -34,6 +34,7 @@ from v2_visual_kit import (
     _extract_caliber,
     _extract_exec_cards,
     _extract_hygiene_summary,
+    get_domain_glossary,
     sanitize_scope_copy,
 )
 
@@ -900,13 +901,15 @@ def build_dd_docx(
     ds = payload.get("data_source") or {}
     dry_run = bool(ds.get("dry_run"))
     model = core.get("dd_dossier") or build_dd_dossier_model(payload, dry_run=dry_run)
-    forensics = core.get("dd_forensics") or build_dd_forensics(model, report=payload, dry_run=dry_run)
     ds_enabled = ds.get("enabled_modules") or {}
+    forensics = core.get("dd_forensics")
     deep_on = bool(
         forensics.get("deep_probe_enabled")
-        if "deep_probe_enabled" in forensics
+        if isinstance(forensics, Mapping) and "deep_probe_enabled" in forensics
         else ds_enabled.get("deep_probe_enabled", True)
     )
+    if not isinstance(forensics, Mapping):
+        forensics = build_dd_forensics(model, report=payload, dry_run=dry_run, deep_probe_enabled=deep_on)
 
     subject_name = _clean_text(model.get("subject_name") or (payload.get("subject") or {}).get("enterprise"), "目标企业")
     gen_date = str(ds.get("generated_at") or "")[:10] or "-"
@@ -951,7 +954,11 @@ def build_dd_docx(
     kpi_tiles = [
         ("交易推进建议", _clean_text(gate.get("gate_label") or verdict_level, "-"), f"切分点 {dual.get('cutoff_date', '-')}"),
         ("近12月/历史被执行", f"{int(sc_cnt.get('enforcement_current') or 0)} / {int(sc_cnt.get('enforcement_historical') or 0)} 条", f"失信 {int(sc_cnt.get('dishonest_active') or 0)} · 限高 {int(sc_cnt.get('restricted_active') or 0)}"),
-        ("子公司活跃传导", f"{fk.get('contagion_alerts', 0)} / {fk.get('probed_subsidiaries', 0)} 家" if deep_on else "未开启穿透", f"P0高危 {fk.get('p0_subsidiaries', 0)} 家 · 关联对手 {fk.get('related_counterparties', 0)} 家" if deep_on else "仅主体维度核查"),
+        (
+            ("子公司活跃传导", f"{fk.get('contagion_alerts', 0)} / {fk.get('probed_subsidiaries', 0)} 家", f"P0高危 {fk.get('p0_subsidiaries', 0)} 家 · 关联对手 {fk.get('related_counterparties', 0)} 家")
+            if deep_on
+            else ("待核疑点 / CP 条件", f"{fk.get('contradiction_count', 0)} 项", f"交割先决条件 {fk.get('cp_conditions', 0)} 项 · 持续监控 {fk.get('post_closing_items', 0)} 项")
+        ),
         ("重大风险 / 待核验事项", f"{high_rf_n} 项 / {len(ddrl_items)} 项", f"维度覆盖 {qr.get('coverage_pct', '-')}%（{qr.get('populated_sections', '-')}/{qr.get('total_sections', '-')}）"),
     ]
 
@@ -1357,7 +1364,7 @@ def build_dd_docx(
     _add_styled_table(
         doc,
         ["专业术语", "口径定义与业务解读"],
-        [[term, defn] for term, defn in DOMAIN_GLOSSARY],
+        [[term, defn] for term, defn in get_domain_glossary(payload)],
         [4.2, 13.2],
         highlight_cols={1},
         cell_pad_v=40,

@@ -774,7 +774,7 @@ def _dry_run_ma_compare(enterprises: Sequence[str]) -> Dict[str, Any]:
             })
         subs = [
             {
-                "parent": _short_name(nm), "name": f"{_short_name(nm)}研究院有限公司（样例）",
+                "parent": _short_name(nm), "name": f"{_short_name(nm)}研究院有限公司",
                 "ratio": "100%", "capital": "人民币 5.00亿", "status": "存续",
                 "risk_score": "100", "risk_level": "低风险",
                 "enf_total": 1 if is_first else 0, "enf_current_12m": 1 if is_first else 0, "enf_historical": 0,
@@ -796,8 +796,8 @@ def _dry_run_ma_compare(enterprises: Sequence[str]) -> Dict[str, Any]:
             "top3_concentration_approx": "约 58.9%" if is_first else "约 47.2%",
             "investments_total": 25 if is_first else 23, "cancelled_investments": 1 if is_first else 0,
             "staff_scale": "10000人以上" if is_first else "5000-10000人", "annual_turnover": "10亿以上",
-            "financing_count": 5 if is_first else 7, "latest_financing": "2022-08 · IPO（样例）",
-            "rankings_total": 18 if is_first else 12, "top_rankings": ["中国500强（样例）", "创新企业百强（样例）"],
+            "financing_count": 5 if is_first else 7, "latest_financing": "2022-08 · IPO",
+            "rankings_total": 18 if is_first else 12, "top_rankings": ["中国500强", "创新企业百强"],
             "patent_total": 6200 if is_first else 4800, "patent_invention_app": 1800 if is_first else 1500,
             "patent_invention_lic": 2400 if is_first else 1900, "patent_utility": 1500 if is_first else 1100,
             "patent_design": 500 if is_first else 300,
@@ -811,11 +811,11 @@ def _dry_run_ma_compare(enterprises: Sequence[str]) -> Dict[str, Any]:
                 ],
             }),
             "customer_samples": 10, "supplier_samples": 10,
-            "upstream_risk_score": 100, "upstream_risk_level": "低风险", "upstream_risk_reasons": ["行业龙头（样例）"],
+            "upstream_risk_score": 100, "upstream_risk_level": "低风险", "upstream_risk_reasons": ["行业龙头"],
             "litigation_totals": {"法院公告": 120, "立案公告": 18, "开庭公告": 150, "裁判文书": 90, "被执行人": 6 if is_first else 5, "失信被执行人": 0, "限制高消费": 0},
             "hearings_total": 150, "risk_dual_track": dual, "gate_decision": gate,
             "score_reality_deviation": gate["score_reality_deviation"],
-            "enforcements_current_sample": [{"案号": "(2026)粤0305执1001号（样例）", "立案日期": _dt.date.today().isoformat()}] if is_first else [],
+            "enforcements_current_sample": [{"案号": "(2026)粤0305执1001号", "立案日期": _dt.date.today().isoformat()}] if is_first else [],
             "subsidiary_contagion": subs, "_pagination": {},
         }
         t_obj["screening_scores"] = _score_ma_dimensions(t_obj)

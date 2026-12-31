@@ -55,6 +55,7 @@ from v2_visual_kit import (
     _extract_caliber,
     _extract_exec_cards,
     _extract_hygiene_summary,
+    get_domain_glossary,
     highlight_conclusion_html,
     highlight_conclusion_markdown,
     sanitize_scope_copy,
@@ -869,7 +870,7 @@ def build_ma_compare_docx(
     )
 
     _add_section_heading(doc, "附录二：指标口径与专业术语注释", "说明交易推进条件、风险记录时间范围和各项评分的计算方法。")
-    _add_styled_table(doc, ["专业术语", "口径定义与业务解读"], [[a, b] for a, b in DOMAIN_GLOSSARY], [4.2, 13.2], highlight_cols={1}, cell_pad_v=40)
+    _add_styled_table(doc, ["专业术语", "口径定义与业务解读"], [[a, b] for a, b in get_domain_glossary(payload)], [4.2, 13.2], highlight_cols={1}, cell_pad_v=40)
 
     out = pathlib.Path(output_path).expanduser().resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -961,7 +962,7 @@ def render_ma_compare_brief_md(payload: Mapping[str, Any]) -> str:
         lines.append(f"- **{it.get('问题类型', '-')}**：{highlight_conclusion_markdown(it.get('发现情况', '-'))} → 处理方式：{highlight_conclusion_markdown(it.get('处理方式', '-'))}")
 
     lines.extend(["", "## 六、指标口径与专业术语注释", ""])
-    for term, defn in DOMAIN_GLOSSARY:
+    for term, defn in get_domain_glossary(payload):
         lines.append(f"- **{term}**：{defn}")
     lines.extend([
         "",
